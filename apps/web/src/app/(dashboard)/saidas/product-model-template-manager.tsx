@@ -1,8 +1,7 @@
 "use client";
 
-import { Archive, Plus, Save, Search, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
-import { useActionState } from "react";
+import { Archive, Lock, Plus, Save, Search, Trash2 } from "lucide-react";
+import { useActionState, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   getProductCategoryBasePrice,
   productCategories,
@@ -27,14 +26,44 @@ type ProductModelTemplateManagerProps = {
 
 const initialState: ProductActionState = {};
 
-function StockFields({ template }: { template?: ProductModelTemplate }) {
+const reusableFields = {
+  category: "Categoria",
+  default_price: "Valor do modelo",
+  initial_stock: "Estoque inicial",
+  minimum_stock: "Estoque mínimo",
+  unit_cost: "Custo unitário"
+};
+
+type ReusableField = keyof typeof reusableFields;
+
+const reusableFieldNames = Object.keys(reusableFields) as ReusableField[];
+
+const reusableDefaults: Record<ReusableField, string> = {
+  category: "screen_protector",
+  default_price: "",
+  initial_stock: "0",
+  minimum_stock: "0",
+  unit_cost: ""
+};
+
+function LockIndicator({ shown }: { shown?: boolean }) {
+  return shown ? <span className="text-xs font-normal text-muted"> · Travado</span> : null;
+}
+
+function StockFields({
+  template,
+  lockedFields
+}: {
+  template?: ProductModelTemplate;
+  lockedFields?: ReadonlySet<ReusableField>;
+}) {
   const inputClass = "h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none focus:ring-2 focus:ring-focus";
   return <details className="rounded-md border border-line p-3 sm:col-span-2">
     <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-body">Estoque</summary>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
-      {!template && <label className="grid gap-2 text-sm text-body">Estoque inicial (opcional)<input name="initial_stock" type="number" step={1} min={0} max={2147483647} defaultValue="0" className={inputClass} /></label>}
-      <label className="grid gap-2 text-sm text-body">Estoque mínimo<input name="minimum_stock" type="number" step={1} min={0} max={2147483647} defaultValue={template?.minimum_stock ?? 0} className={inputClass} /></label>
-      <label className="grid gap-2 text-sm text-body">Custo unitário (opcional)<input name="unit_cost" inputMode="decimal" defaultValue={String(template?.unit_cost ?? "").replace(".", ",")} placeholder="4,00" className={inputClass} /></label>
+      {!template && <label className="grid gap-2 text-sm text-body"><span>Estoque inicial (opcional)<LockIndicator shown={lockedFields?.has("initial_stock")} /></span><input name="initial_stock" type="number" step={1} min={0} max={2147483647} defaultValue="0" className={inputClass} /></label>}
+      <label className="grid gap-2 text-sm text-body"><span>Estoque mínimo<LockIndicator shown={lockedFields?.has("minimum_stock")} /></span><input name="minimum_stock" type="number" step={1} min={0} max={2147483647} defaultValue={template?.minimum_stock ?? 0} className={inputClass} /></label>
+      <label className="grid gap-2 text-sm text-body"><span>Custo unitário (opcional)<LockIndicator shown={lockedFields?.has("unit_cost")} /></span><input name="unit_cost" inputMode="decimal" defaultValue={String(template?.unit_cost ?? "").replace(".", ",")} placeholder="4,00" className={inputClass} /></label>
       {template && <p className="text-sm text-muted sm:col-span-2">Saldo atual: {template.stock_quantity} un. Para mudar a quantidade, use <Link className="text-accent underline" href={`/estoque/${template.id}?tipo=adjustment`}>Ajustar estoque</Link>.</p>}
     </div>
   </details>;
@@ -101,81 +130,211 @@ function CategoryBasePriceText({ category }: { category: ProductCategory }) {
   );
 }
 
+const secondaryButtonClass = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-line-strong bg-surface px-4 text-sm font-semibold text-body hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50";
+
 function CreateTemplateForm() {
-  const [state, action, isPending] = useActionState(
-    createProductModelTemplateAction,
-    initialState
-  );
-  const [category, setCategory] = useState<ProductCategory>(
-    (state.values?.category as ProductCategory) ?? "screen_protector"
-  );
+  const [state, setState] = useState<ProductActionState>(initialState);
+  const [isPending, setIsPending] = useState(false);
+  const [category, setCategory] = useState<ProductCategory>("screen_protector");
+  const [lockedFields, setLockedFields] = useState<ReadonlySet<ReusableField>>(new Set());
+  const [fieldValues, setFieldValues] = useState(reusableDefaults);
+  const [nextRegistration, setNextRegistration] = useState(0);
+  const submitting = useRef(false);
+  const lockPanel = useRef<HTMLDetailsElement>(null);
+  const lockSummary = useRef<HTMLElement>(null);
+  const modelName = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (nextRegistration > 0) modelName.current?.focus();
+  }, [nextRegistration]);
+
+  function closeLockPanel() {
+    if (lockPanel.current) lockPanel.current.open = false;
+    lockSummary.current?.focus();
+  }
+
+  function updatePreview(event: FormEvent<HTMLFormElement>) {
+    const data = new FormData(event.currentTarget);
+    setFieldValues({
+      category: String(data.get("category") ?? reusableDefaults.category),
+      default_price: String(data.get("default_price") ?? ""),
+      initial_stock: String(data.get("initial_stock") ?? ""),
+      minimum_stock: String(data.get("minimum_stock") ?? ""),
+      unit_cost: String(data.get("unit_cost") ?? "")
+    });
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current) return;
+
+    const form = event.currentTarget;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const continueRegistration = submitter?.getAttribute("value") === "next";
+    const data = new FormData(form);
+    submitting.current = true;
+    setIsPending(true);
+    setState(initialState);
+
+    const unknownResult = "Não foi possível confirmar o cadastro. Confira a lista de produtos antes de tentar novamente.";
+    try {
+      const result = await createProductModelTemplateAction(initialState, data);
+      if (result?.error || !result?.success) {
+        setState({ error: result?.error || unknownResult });
+        return;
+      }
+
+      form.reset();
+      const nextValues = {
+        ...reusableDefaults,
+        category: continueRegistration ? reusableDefaults.category : category
+      };
+      if (continueRegistration) {
+        for (const field of lockedFields) {
+          nextValues[field] = String(data.get(field) ?? reusableDefaults[field]);
+          const input = form.elements.namedItem(field);
+          if (input instanceof HTMLInputElement) input.value = nextValues[field];
+        }
+        setNextRegistration((value) => value + 1);
+      }
+
+      setCategory(nextValues.category as ProductCategory);
+      setFieldValues(nextValues);
+      setState(result);
+    } catch {
+      setState({ error: unknownResult });
+    } finally {
+      submitting.current = false;
+      setIsPending(false);
+    }
+  }
 
   return (
-    <article className="grid gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:p-5">
-      <div>
-        <p className="text-xs font-medium uppercase text-accent">
-          Novo produto
-        </p>
-        <h2 className="mt-1 text-lg font-semibold text-foreground">
-          Produto cadastrado
-        </h2>
+    <article className="grid min-w-0 gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium uppercase text-accent">Novo produto</p>
+          <h2 className="mt-1 text-lg font-semibold text-foreground">Produto cadastrado</h2>
+        </div>
+
+        <details
+          className="min-w-0 max-w-full"
+          ref={lockPanel}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && lockPanel.current?.open) {
+              event.preventDefault();
+              closeLockPanel();
+            }
+          }}
+        >
+          <summary className={`${secondaryButtonClass} w-fit cursor-pointer list-none [&::-webkit-details-marker]:hidden`} ref={lockSummary}>
+            <Lock className="size-4" aria-hidden="true" />
+            Travar campos{lockedFields.size > 0 && ` (${lockedFields.size})`}
+          </summary>
+          <div className="mt-2 grid gap-2 rounded-md border border-line bg-surface p-3 sm:max-w-sm">
+            <p className="text-sm text-muted">
+              Os campos selecionados manterão seus valores após salvar o produto com “Salvar e cadastrar próximo”.
+            </p>
+            <fieldset disabled={isPending} className="min-w-0">
+              <legend className="sr-only">Campos a preservar</legend>
+              {reusableFieldNames.map((field) => (
+                <label key={field} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-body">
+                  <input
+                    type="checkbox"
+                    className="size-4 shrink-0 focus-visible:ring-2 focus-visible:ring-focus"
+                    checked={lockedFields.has(field)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setLockedFields((current) => {
+                        const next = new Set(current);
+                        if (checked) next.add(field);
+                        else next.delete(field);
+                        return next;
+                      });
+                    }}
+                  />
+                  <span className="min-w-0 break-words">
+                    {reusableFields[field]}
+                    <span className="block text-xs text-muted">
+                      {field === "category"
+                        ? productCategoryLabels[category]
+                        : fieldValues[field] || "Em branco"}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            <p className="text-xs text-muted" role="status">
+              {lockedFields.size} {lockedFields.size === 1 ? "campo travado" : "campos travados"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button className={secondaryButtonClass} type="button" disabled={isPending || lockedFields.size === 0} onClick={() => setLockedFields(new Set())}>
+                Destravar todos
+              </button>
+              <button className={secondaryButtonClass} type="button" onClick={closeLockPanel}>Concluir</button>
+            </div>
+          </div>
+        </details>
       </div>
 
-      <form action={action} className="grid gap-4 sm:grid-cols-2">
-        <label className="grid gap-2 text-sm font-medium text-body">
-          Categoria
-          <CategorySelect onChange={setCategory} value={category} />
-          <CategoryBasePriceText category={category} />
-        </label>
+      <form onSubmit={submit} onChange={updatePreview} className="grid gap-4">
+        <fieldset disabled={isPending} className="grid min-w-0 gap-4 sm:grid-cols-2">
+          <legend className="sr-only">Dados do novo produto</legend>
+          <label className="grid min-w-0 gap-2 text-sm font-medium text-body">
+            <span>Categoria<LockIndicator shown={lockedFields.has("category")} /></span>
+            <CategorySelect onChange={setCategory} value={category} />
+            <CategoryBasePriceText category={category} />
+          </label>
 
-        <label className="grid gap-2 text-sm font-medium text-body">
-          Valor do modelo (opcional)
-          <input
-            className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
-            defaultValue={String(state.values?.default_price ?? "")}
-            inputMode="decimal"
-            name="default_price"
-            placeholder="25,00"
-          />
-        </label>
+          <label className="grid min-w-0 gap-2 text-sm font-medium text-body">
+            <span>Valor do modelo (opcional)<LockIndicator shown={lockedFields.has("default_price")} /></span>
+            <input
+              className="h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
+              inputMode="decimal"
+              name="default_price"
+              placeholder="25,00"
+            />
+          </label>
 
-        <label className="grid gap-2 text-sm font-medium text-body sm:col-span-2">
-          Nome/modelo
-          <input
-            className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
-            defaultValue={String(state.values?.model_name ?? "")}
-            maxLength={120}
-            name="model_name"
-            required
-          />
-        </label>
+          <label className="grid min-w-0 gap-2 text-sm font-medium text-body sm:col-span-2">
+            Nome/modelo
+            <input
+              className="h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
+              maxLength={120}
+              name="model_name"
+              ref={modelName}
+              required
+            />
+          </label>
 
-        <label className="flex min-h-11 items-center gap-3 text-sm font-medium text-body sm:col-span-2">
-          <input
-            className="size-4 rounded border-line-strong text-accent focus:ring-focus"
-            defaultChecked={
-              typeof state.values?.is_active === "boolean"
-                ? Boolean(state.values.is_active)
-                : true
-            }
-            name="is_active"
-            type="checkbox"
-          />
-          Ativo
-        </label>
+          <label className="flex min-h-11 items-center gap-3 text-sm font-medium text-body sm:col-span-2">
+            <input
+              className="size-4 rounded border-line-strong text-accent focus:ring-focus"
+              defaultChecked
+              name="is_active"
+              type="checkbox"
+            />
+            Ativo
+          </label>
 
-        <StockFields />
-        <div className="grid gap-3 sm:col-span-2">
-          <StateMessage state={state} />
+          <StockFields lockedFields={lockedFields} />
+        </fieldset>
+        <StateMessage state={state} />
+        <div className="grid gap-2 sm:flex sm:flex-wrap">
+          <button className={secondaryButtonClass} disabled={isPending} type="submit" value="create">
+            <Plus className="size-4" aria-hidden="true" />
+            Criar produto
+          </button>
           <button
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-teal-700 px-4 text-sm font-semibold text-white transition hover:bg-teal-800 focus:outline-none focus:ring-2 focus:ring-focus disabled:cursor-not-allowed disabled:bg-disabled-bg sm:w-auto"
+            className="inline-flex min-h-11 items-center justify-center rounded-md bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50"
             disabled={isPending}
             type="submit"
+            value="next"
           >
-            <Plus className="size-4" aria-hidden="true" />
-            {isPending ? "Criando..." : "Criar produto"}
+            Salvar e cadastrar próximo
           </button>
         </div>
+        {isPending && <p className="text-sm text-muted" role="status">Criando produto…</p>}
       </form>
     </article>
   );

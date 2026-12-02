@@ -9,7 +9,7 @@ const { renderToStaticMarkup } = require('react-dom/server');
 const root = path.resolve(__dirname, '..');
 const org = '10000000-0000-4000-8000-000000000001';
 const model = '20000000-0000-4000-8000-000000000001';
-function loader(overrides = {}) {
+function loader(overrides = {}, browserGlobals = {}) {
   const cache = new Map();
   function load(file) {
     file = path.resolve(root, file);
@@ -26,7 +26,9 @@ function loader(overrides = {}) {
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file),name));
       return require(name);
     }
-    new Function('require','module','exports',code)(req,mod,mod.exports);
+    new Function('require', 'module', 'exports', ...Object.keys(browserGlobals), code)(
+      req, mod, mod.exports, ...Object.values(browserGlobals)
+    );
     return mod.exports;
   }
   return load;
@@ -256,4 +258,224 @@ test('formulário não chama a action no mount e troca abertura já registrada p
   assert.equal(select(after).props.value,'adjustment');
   const html=renderToStaticMarkup(after);
   assert.doesNotMatch(html,/<option value="opening_balance"/);assert.match(html,/Motivo \(obrigatório\)/);
+});
+
+function registrationForm(save) {
+  const hooks = [];
+  let cursor = 0;
+  let pendingEffects = [];
+  let focused = false;
+  class Input {
+    constructor(value) {
+      this.value = value;
+    }
+  }
+  const defaults = {
+    category: 'screen_protector',
+    model_name: '',
+    default_price: '',
+    initial_stock: '0',
+    minimum_stock: '0',
+    unit_cost: '',
+    is_active: 'on'
+  };
+  const controls = Object.fromEntries(Object.entries(defaults).map(([name, value]) => [name, new Input(value)]));
+  const form = {
+    elements: { namedItem: (name) => controls[name] },
+    reset() {
+      for (const [name, value] of Object.entries(defaults)) controls[name].value = value;
+    }
+  };
+  const formValues = () => Object.fromEntries(Object.entries(controls).map(([name, input]) => [name, input.value]));
+  const load = loader({
+    ...boundaries({}),
+    './actions': { createProductModelTemplateAction: save },
+    react: {
+      ...React,
+      useMemo: (compute) => compute(),
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in hooks)) hooks[index] = initial;
+        return [hooks[index], (value) => {
+          hooks[index] = typeof value === 'function' ? value(hooks[index]) : value;
+        }];
+      },
+      useRef(initial) {
+        const index = cursor++;
+        return hooks[index] ??= { current: initial };
+      },
+      useEffect(effect, [dependency]) {
+        const index = cursor++;
+        if (!Object.is(hooks[index], dependency)) pendingEffects.push(effect);
+        hooks[index] = dependency;
+      }
+    }
+  }, {
+    FormData: class {
+      constructor(element) {
+        assert.equal(element, form);
+        this.data = new Map(Object.entries(formValues()));
+      }
+      get(name) {
+        return this.data.get(name);
+      }
+    },
+    HTMLInputElement: Input
+  });
+  const { ProductModelTemplateManager } = load('src/app/(dashboard)/saidas/product-model-template-manager.tsx');
+  const manager = ProductModelTemplateManager({ templates: [] });
+  const create = React.Children.toArray(manager.props.children)[1].type;
+
+  function find(element, predicate) {
+    if (!React.isValidElement(element)) return;
+    if (predicate(element)) return element;
+    for (const child of React.Children.toArray(element.props.children)) {
+      const match = find(child, predicate);
+      if (match) return match;
+    }
+  }
+
+  function render() {
+    cursor = 0;
+    const tree = create();
+    const category = find(tree, (node) => node.type.name === 'CategorySelect');
+    controls.category.value = category.props.value;
+    find(tree, (node) => node.props.name === 'model_name').props.ref.current = {
+      focus() { focused = true; }
+    };
+    for (const effect of pendingEffects) effect();
+    pendingEffects = [];
+    return tree;
+  }
+
+  return {
+    fill(values) {
+      const tree = render();
+      for (const [name, value] of Object.entries(values)) controls[name].value = value;
+      if (values.category) {
+        find(tree, (node) => node.type.name === 'CategorySelect').props.onChange(values.category);
+      }
+      find(tree, (node) => node.type === 'form').props.onChange({ currentTarget: form });
+    },
+    locked(label) {
+      return find(render(), (node) => node.type === 'label' && node.key?.endsWith(label))?.props.children[0].props.checked;
+    },
+    lock(label, checked) {
+      const option = find(render(), (node) => node.type === 'label' && node.key?.endsWith(label));
+      option.props.children[0].props.onChange({ target: { checked } });
+    },
+    unlockAll() {
+      find(render(), (node) => node.type === 'button' && node.props.children === 'Destravar todos').props.onClick();
+    },
+    submit(value = 'next') {
+      return find(render(), (node) => node.type === 'form').props.onSubmit({
+        preventDefault() {},
+        currentTarget: form,
+        nativeEvent: { submitter: { getAttribute: () => value } }
+      });
+    },
+    values() {
+      render();
+      return formValues();
+    },
+    message() {
+      return find(render(), (node) => node.type.name === 'StateMessage').props.state;
+    },
+    focused: () => focused,
+    defaults
+  };
+}
+
+test('cadastro em sequência preserva os valores enviados dos campos selecionados', async () => {
+  const submissions = [];
+  const registration = registrationForm(async (_, data) => {
+    submissions.push(Object.fromEntries(data.data));
+    return { success: 'Modelo criado.' };
+  });
+
+  registration.fill({
+    category: 'case', model_name: 'A05', default_price: '24,90',
+    unit_cost: '4,50', minimum_stock: '3', initial_stock: '2', is_active: ''
+  });
+  registration.lock('category', true);
+  assert.equal(registration.locked('category'), true);
+  registration.lock('default_price', true);
+  registration.lock('initial_stock', true);
+  registration.lock('minimum_stock', true);
+  registration.lock('minimum_stock', false);
+  await registration.submit();
+
+  assert.equal(submissions[0].initial_stock, '2');
+  assert.equal(submissions[0].unit_cost, '4,50');
+  assert.deepEqual(registration.values(), {
+    ...registration.defaults, category: 'case', default_price: '24,90', initial_stock: '2'
+  });
+  assert.equal(registration.focused(), true);
+
+  registration.fill({ category: 'cable', model_name: 'A15', default_price: '17,90' });
+  assert.equal(registration.values().default_price, '17,90');
+  await registration.submit();
+  assert.equal(submissions[1].default_price, '17,90');
+  assert.equal(registration.values().category, 'cable');
+  assert.equal(registration.values().default_price, '17,90');
+
+  registration.unlockAll();
+  registration.fill({ model_name: 'A16' });
+  await registration.submit();
+  assert.deepEqual(registration.values(), registration.defaults);
+  assert.equal(registrationForm(async () => ({})).locked('category'), false);
+});
+
+test('falha de validação ou de cadastro preserva todos os valores e bloqueia submissão concorrente', async () => {
+  const { createProductModelTemplateSchema } = loader()('src/lib/validations/product.schema.ts');
+  let finish;
+  let calls = 0;
+  const registration = registrationForm(async (_, data) => {
+    calls++;
+    if (!createProductModelTemplateSchema.safeParse({
+      ...Object.fromEntries(data.data), is_active: true
+    }).success) return { error: 'Informe um valor valido.' };
+    if (calls === 3) throw new Error('Timeout');
+    if (calls === 4) return {};
+    return new Promise((resolve) => { finish = resolve; });
+  });
+
+  registration.fill({ model_name: 'A05', default_price: 'inválido', minimum_stock: '4', initial_stock: '2' });
+  registration.lock('default_price', true);
+  let previous = registration.values();
+  await registration.submit();
+  assert.deepEqual(registration.values(), previous);
+  assert.equal(registration.message().error, 'Informe um valor valido.');
+
+  registration.fill({ default_price: '24,90' });
+  previous = registration.values();
+  const pending = registration.submit();
+  await registration.submit('create');
+  assert.equal(calls, 2);
+  finish({ error: 'Ja existe um modelo ativo com esse nome nesta categoria.' });
+  await pending;
+  assert.match(registration.message().error, /Ja existe/);
+  assert.deepEqual(registration.values(), previous);
+  assert.equal(registration.locked('default_price'), true);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await registration.submit();
+    assert.match(registration.message().error, /Confira a lista de produtos/);
+    assert.deepEqual(registration.values(), previous);
+  }
+});
+
+test('criação comum mantém a categoria e edição mantém suas ações próprias', async () => {
+  const registration = registrationForm(async () => ({ success: 'Modelo criado.' }));
+  registration.fill({ category: 'case', model_name: 'A05', default_price: '25,00', initial_stock: '3' });
+  await registration.submit('create');
+  assert.deepEqual(registration.values(), { ...registration.defaults, category: 'case' });
+
+  const { ProductModelTemplateManager } = loader(boundaries({}))('src/app/(dashboard)/saidas/product-model-template-manager.tsx');
+  const html = renderToStaticMarkup(React.createElement(ProductModelTemplateManager, { templates: [item()] }));
+  assert.equal((html.match(/Travar campos/g) || []).length, 1);
+  assert.equal((html.match(/name="initial_stock"/g) || []).length, 1);
+  assert.match(html, /name="unit_cost"[^>]+value="4"/);
+  assert.match(html, /Desativar/);
+  assert.match(html, /Excluir/);
 });
