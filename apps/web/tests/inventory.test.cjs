@@ -260,7 +260,7 @@ test('formulário não chama a action no mount e troca abertura já registrada p
   assert.doesNotMatch(html,/<option value="opening_balance"/);assert.match(html,/Motivo \(obrigatório\)/);
 });
 
-function registrationForm(save) {
+function registrationForm(save, inline) {
   const hooks = [];
   let cursor = 0;
   let pendingEffects = [];
@@ -271,8 +271,8 @@ function registrationForm(save) {
     }
   }
   const defaults = {
-    category: 'screen_protector',
-    model_name: '',
+    category: inline?.category ?? 'screen_protector',
+    model_name: inline?.name ?? '',
     default_price: '',
     initial_stock: '0',
     minimum_stock: '0',
@@ -294,6 +294,7 @@ function registrationForm(save) {
     react: {
       ...React,
       useMemo: (compute) => compute(),
+      useId: () => 'product-error',
       useActionState: (action, initial) => [initial, action, false],
       useSyncExternalStore: (_, getSnapshot) => getSnapshot(),
       useState(initial) {
@@ -340,7 +341,7 @@ function registrationForm(save) {
 
   function render() {
     cursor = 0;
-    const tree = create();
+    const tree = create({ inline });
     const category = find(tree, (node) => node.type.name === 'CategorySelect');
     controls.category.value = category.props.value;
     find(tree, (node) => node.props.name === 'model_name').props.ref.current = {
@@ -519,16 +520,17 @@ test('Server Actions validam e persistem reposição extra no cadastro e na edi�
     select() { return this; },
     eq(column, value) { filters.push([column, value]); return this; },
     is() { return this; },
-    ilike() { return this; },
+    regexIMatch() { return this; },
     limit() { return this; },
     neq() { return this; },
     maybeSingle: async () => writes.at(-1)?.operation === 'update'
       ? { data: { id: model }, error: null }
       : { data: null, error: null },
-    insert: async (values) => {
+    insert(values) {
       writes.push({ operation: 'insert', values });
-      return { error: null };
+      return this;
     },
+    single: async () => ({ data: item(), error: null }),
     update(values) {
       writes.push({ operation: 'update', values });
       return this;
@@ -545,7 +547,7 @@ test('Server Actions validam e persistem reposição extra no cadastro e na edi�
   }
   assert.equal(writes.length, 0);
   for (const [fields, extra] of [[{}, 0], [{ replenishment_extra: '3' }, 3]]) {
-    assert.ok((await create({}, form({ ...base, ...fields }))).success);
+    assert.equal((await create({}, form({ ...base, ...fields }))).createdProduct?.id, model);
     assert.equal(writes.at(-1).values.replenishment_extra, extra);
     assert.equal(writes.at(-1).values.organization_id, org);
     assert.equal(writes.at(-1).values.stock_quantity, 5);
@@ -583,4 +585,296 @@ test('reposição inclui ativos no mínimo e mantém sugestões positivas sem al
     assert.equal(getInventorySummary([product]).needingRestock, expected.length);
   }
   assert.deepEqual(getStockRestock([item()]).map((row) => row.suggested), [2]);
+});
+
+
+const outflowDir = 'src/app/(dashboard)/saidas';
+
+test('busca da saída filtra organização, ativos e excluídos antes de limitar os resultados', async () => {
+  const products = [
+    item({ organization_id: org, category: 'screen_protector', model_name: 'Galaxy A17' }),
+    item({ organization_id: org, model_name: 'Case [Slim]+*' }),
+    item({ organization_id: 'another', model_name: 'Galaxy A17' }),
+    item({ organization_id: org, model_name: 'Galaxy A17', is_active: false }),
+    item({ organization_id: org, model_name: 'Galaxy A17', deleted_at: '2026-12-03' }),
+    ...Array.from({ length: 24 }, (_, i) => item({ id: 'many-' + i, organization_id: org, model_name: 'Lote ' + i }))
+  ];
+  let failure;
+  let reads = 0;
+  const client = { from(table) {
+    assert.equal(table, 'product_model_templates');
+    reads++;
+    let rows = products;
+    let maxRows;
+    return {
+      select(columns) { assert.doesNotMatch(columns, /organization_id|unit_cost|created_by/); return this; },
+      eq(column, value) { rows = rows.filter((row) => row[column] === value); return this; },
+      is(column, value) { rows = rows.filter((row) => (row[column] ?? null) === value); return this; },
+      regexIMatch(column, pattern) { rows = rows.filter((row) => new RegExp(pattern, 'i').test(row[column])); return this; },
+      order() { return this; },
+      limit(count) { assert.equal(count, 21); maxRows = count; return this; },
+      returns: async () => failure ? { data: null, error: { code: failure } } : { data: rows.slice(0, maxRows), error: null },
+      maybeSingle: async () => ({ data: rows[0] ?? null, error: null })
+    };
+  } };
+  const { searchOutflowProducts: search, getInitialOutflowProduct: initial } =
+    loader(boundaries(client))(outflowDir + '/actions.ts');
+  assert.deepEqual((await search('  pelicula Galaxy A17 ')).products.map((row) => row.model_name), ['Galaxy A17']);
+  assert.deepEqual((await search('Case [Slim]+*')).products.map((row) => row.model_name), ['Case [Slim]+*']);
+  assert.deepEqual(await search('Inexistente'), { products: [], hasMore: false });
+  const limited = await search('Lote');
+  assert.equal(limited.products.length, 20);
+  assert.equal(limited.hasMore, true);
+  const validReads = reads;
+  assert.equal(await initial('identificador inválido'), null);
+  assert.match((await search(' ')).error, /pesquisar/);
+  assert.equal(reads, validReads);
+  assert.equal((await initial(model))?.id, model);
+  failure = 'TEST_FAILURE';
+  assert.deepEqual(await search('Galaxy'), { error: 'Não foi possível concluir a pesquisa. Tente novamente.' });
+});
+
+test('busca e cadastro na saída interrompem acesso sem sessão ou organização autorizada', async () => {
+  for (const signedIn of [false, true]) {
+    const mocks = boundaries({});
+    mocks['@/lib/auth/queries'] = { getCurrentUser: async () => signedIn ? { id: model } : null };
+    mocks['@/lib/organization/queries'] = { getCurrentOrganization: async () => null };
+    mocks['@/lib/supabase/server'] = { createClient: () => assert.fail('Consultou o catálogo sem autorização') };
+    const { searchOutflowProducts: search, createProductModelTemplateAction: create } = loader(mocks)(outflowDir + '/actions.ts');
+    assert.ok((await search('A05')).error);
+    assert.ok((await create({}, form({ model_name: 'A05', category: 'case' }))).error);
+  }
+});
+
+test('conflito de unicidade concorrente devolve produto ativo da mesma organização', async () => {
+  for (const foundBeforeInsert of [true, false]) {
+    const product = item();
+    let reads = 0;
+    let inserts = 0;
+    let scoped = false;
+    const query = {
+      select() { return this; },
+      eq(column, value) { if (column === 'organization_id') { assert.equal(value, org); scoped = true; } return this; },
+      is() { return this; },
+      regexIMatch(column, pattern) { assert.equal(column, 'model_name'); assert.equal(pattern, '^A05$'); return this; },
+      limit() { return this; },
+      async maybeSingle() {
+        assert.ok(scoped);
+        scoped = false;
+        reads++;
+        return { data: foundBeforeInsert || inserts ? product : null, error: null };
+      },
+      insert(values) { assert.equal(values.organization_id, org); inserts++; return this; },
+      single: async () => ({ data: null, error: { code: '23505' } })
+    };
+    const load = loader(boundaries({ from(table) { assert.equal(table, 'product_model_templates'); return query; } }));
+    const { createProductModelTemplateAction: create } = load(outflowDir + '/actions.ts');
+    const result = await create({}, form({ model_name: 'A05', category: 'case', minimum_stock: '7', is_active: 'on' }));
+    assert.match(result.error, /Ja existe/);
+    assert.equal(result.fieldError, 'model_name');
+    assert.deepEqual(result.duplicateProduct, product);
+    assert.equal(result.values.minimum_stock, '7');
+    assert.equal(result.createdProduct, undefined);
+    assert.equal(inserts, foundBeforeInsert ? 0 : 1);
+    assert.equal(reads, foundBeforeInsert ? 1 : 2);
+  }
+});
+
+test('cadastro lateral mantém o rascunho em falha e só seleciona após confirmação única', async () => {
+  let count = 0;
+  let finish;
+  const selected = [];
+  const pending = [];
+  const inline = {
+    name: 'Película Galaxy A17',
+    category: 'screen_protector',
+    onSelect: (product, created) => selected.push([product, created]),
+    onSavingChange: (saving) => pending.push(saving)
+  };
+  const registration = registrationForm(async (_, data) => {
+    count++;
+    assert.equal(data.get('model_name'), inline.name);
+    assert.equal(data.get('minimum_stock'), '5');
+    assert.equal(data.get('replenishment_extra'), '3');
+    if (count === 1) throw new Error('Falha de rede');
+    return new Promise((resolve) => { finish = resolve; });
+  }, inline);
+
+  registration.fill({ minimum_stock: '5', replenishment_extra: '3', initial_stock: '2' });
+  const before = registration.values();
+  await registration.submit('create');
+  assert.match(registration.message().error, /Não foi possível confirmar/);
+  assert.deepEqual(registration.values(), before);
+  assert.deepEqual(selected, []);
+
+  const saving = registration.submit('create');
+  await registration.submit('create');
+  assert.equal(count, 2);
+  assert.deepEqual(selected, []);
+  const product = item({ model_name: inline.name, stock_quantity: 2 });
+  finish({ success: 'Modelo criado.', createdProduct: product });
+  await saving;
+  assert.deepEqual(selected, [[product, true]]);
+  assert.deepEqual(pending, [true, false, true, false]);
+});
+
+function findElement(element, predicate) {
+  if (!React.isValidElement(element)) return;
+  if (predicate(element)) return element;
+  for (const child of React.Children.toArray(element.props.children)) {
+    const found = findElement(child, predicate);
+    if (found) return found;
+  }
+}
+
+function clientHarness(overrides, browserGlobals = {}) {
+  const hooks = [];
+  let cursor = 0;
+  let effects = [];
+  const load = loader({
+    ...boundaries({}),
+    ...overrides,
+    react: {
+      ...React,
+      useActionState: (action, initial) => [initial, action, false],
+      useId: () => 'test-id',
+      useRef(initial) { return hooks[cursor++] ??= { current: initial }; },
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in hooks)) hooks[index] = typeof initial === 'function' ? initial() : initial;
+        return [hooks[index], (next) => { hooks[index] = typeof next === 'function' ? next(hooks[index]) : next; }];
+      },
+      useEffect(effect, deps) {
+        const index = cursor++;
+        const previous = hooks[index];
+        if (previous && deps.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
+        effects.push(() => {
+          previous?.cleanup?.();
+          hooks[index] = { deps, cleanup: effect() };
+        });
+      }
+    }
+  }, browserGlobals);
+  return {
+    load,
+    render(Component, props, attach) {
+      cursor = 0;
+      const tree = Component(props);
+      attach?.(tree);
+      const callbacks = effects;
+      effects = [];
+      callbacks.forEach((callback) => callback());
+      return tree;
+    }
+  };
+}
+
+test('picker distingue espera, lista vazia e falha e ignora resposta de busca antiga', async () => {
+  const timers = new Map();
+  const requests = new Map();
+  let timerId = 0;
+  const harness = clientHarness({
+    './actions': {
+      searchOutflowProducts: (name) => new Promise((resolve, reject) => requests.set(name, { resolve, reject }))
+    }
+  }, { window: {
+    setTimeout(callback, delay) { assert.equal(delay, 300); timers.set(++timerId, callback); return timerId; },
+    clearTimeout(id) { timers.delete(id); }
+  } });
+  const { OutflowProductPicker } = harness.load(outflowDir + '/outflow-product-picker.tsx');
+  const picked = [];
+  const requested = [];
+  const options = { onSelect: (product) => picked.push(product), onCreate: (name) => requested.push(name) };
+  const view = (query) => harness.render(OutflowProductPicker, { ...options, query, selected: null });
+  const add = (tree) => findElement(tree, (node) => node.props['aria-haspopup'] === 'dialog');
+  const status = (tree, role) => findElement(tree, (node) => node.props.role === role)?.props.children;
+  const start = () => {
+    const [id, callback] = [...timers.entries()].at(-1);
+    timers.delete(id);
+    return callback();
+  };
+
+  assert.equal(add(view('Primeiro')), undefined);
+  const stale = start();
+  assert.equal(status(view('Segundo'), 'status'), 'Pesquisando produtos…');
+  const current = start();
+  requests.get('Segundo').reject(new Error('Falha de rede'));
+  await current;
+  requests.get('Primeiro').resolve({ products: [], hasMore: false });
+  await stale;
+  assert.match(status(view('Segundo'), 'alert'), /Não foi possível concluir/);
+  assert.equal(add(view('Segundo')), undefined);
+
+  assert.equal(add(view('Novo modelo')), undefined);
+  const empty = start();
+  requests.get('Novo modelo').resolve({ products: [], hasMore: false });
+  await empty;
+  const emptyState = view('Novo modelo');
+  assert.equal(status(emptyState, 'status'), 'Nenhum produto encontrado.');
+  add(emptyState).props.onClick();
+  assert.deepEqual(requested, ['Novo modelo']);
+
+  view('A05');
+  const result = start();
+  const product = item();
+  requests.get('A05').resolve({ products: [product], hasMore: false });
+  await result;
+  const exact = view('A05');
+  const row = findElement(exact, (node) => node.type === 'button' && node.props['aria-pressed'] === false);
+  add(exact).props.onClick();
+  row.props.onClick();
+  assert.deepEqual(picked, [product]);
+
+  view('A05s');
+  const otherResult = start();
+  requests.get('A05s').resolve({ products: [], hasMore: false });
+  await otherResult;
+  view('A05');
+  const partialResult = start();
+  requests.get('A05').resolve({ products: [item({ model_name: 'A05s' })], hasMore: false });
+  await partialResult;
+  const partial = view('A05');
+  assert.ok(findElement(partial, (node) => node.type === 'button' && node.props['aria-pressed'] === false));
+  add(partial).props.onClick();
+  assert.deepEqual(requested, ['Novo modelo', 'A05', 'A05']);
+});
+
+test('seleção do cadastro preserva o formulário da saída e cancelar só fecha o painel', () => {
+  const harness = clientHarness({
+    './actions': { createProductOutflowAction: () => assert.fail('Registrou saída sem confirmação') }
+  });
+  const { ProductOutflowForm } = harness.load(outflowDir + '/product-outflow-form.tsx');
+  const props = { today: '2026-12-03', customers: [{ id: model, name: 'Cliente de teste' }] };
+  const view = () => harness.render(ProductOutflowForm, props);
+  const field = (tree, name) => findElement(tree, (node) => node.props.name === name);
+  const picker = (tree) => findElement(tree, (node) => node.type.name === 'OutflowProductPicker');
+  const drawer = (tree) => findElement(tree, (node) => node.type.name === 'OutflowProductDrawer');
+  let tree = view();
+  field(tree, 'quantity').props.onChange({ target: { value: '2' } });
+  field(tree, 'unit_price').props.onChange({ target: { value: '24,90' } });
+  picker(view()).props.onCreate('Película Galaxy A17');
+  tree = view();
+  const saleForm = findElement(tree, (node) => node.type === 'form');
+  const panel = drawer(tree);
+  assert.equal(panel.props.name, 'Película Galaxy A17');
+  assert.equal(panel.props.category, 'screen_protector');
+  assert.equal(drawer(saleForm), undefined);
+  assert.equal(picker(saleForm), undefined);
+  assert.equal(field(saleForm, 'model_template_id').props.type, 'hidden');
+  panel.props.onClose();
+  tree = view();
+  assert.equal(drawer(tree), undefined);
+  assert.equal(field(tree, 'model_template_id').props.value, '');
+
+  picker(tree).props.onCreate('A05');
+  drawer(view()).props.onSelect(item(), true);
+  tree = view();
+  assert.equal(drawer(tree), undefined);
+  assert.equal(field(tree, 'model_template_id').props.value, model);
+  assert.equal(field(tree, 'quantity').props.value, '2');
+  assert.equal(field(tree, 'unit_price').props.value, '24,90');
+  assert.equal(field(tree, 'customer_id').props.defaultValue, '');
+  assert.equal(field(tree, 'sold_at').props.defaultValue, props.today);
+  assert.equal(field(tree, 'notes').props.defaultValue, '');
+  assert.equal(findElement(tree, (node) => node.props.children === 'Produto cadastrado e selecionado.').props.role, 'status');
 });

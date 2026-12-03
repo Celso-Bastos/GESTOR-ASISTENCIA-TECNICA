@@ -160,6 +160,15 @@ test('Estoque completo: migration real, transações, auditoria e isolamento', a
       assert.equal(first,second); assert.equal(await stock(first),-4);
       assert.equal((await movements(first)).length,2);
     });
+    await t.test('catálogo permite modelo com o mesmo nome em categoria distinta', async () => {
+      const created = await q(`insert into product_model_templates (organization_id,category,model_name)
+        values ($1,'screen_protector','A05') returning id,category,model_name`, [org]);
+      assert.equal(created.rows[0].category, 'screen_protector');
+      assert.equal(created.rows[0].model_name, 'A05');
+      assert.notEqual(created.rows[0].id, model);
+      await assert.rejects(q(`insert into product_model_templates (organization_id,category,model_name)
+        values ($1,'case','a05')`, [org]), /product_model_templates_active_unique_idx/);
+    });
     await t.test('falha de auditoria faz rollback de saída, saldo e catálogo digitado', async () => {
       await admin();
       await db.exec("alter table inventory_movements add constraint simulated_failure check (notes is distinct from 'FALHAR')");

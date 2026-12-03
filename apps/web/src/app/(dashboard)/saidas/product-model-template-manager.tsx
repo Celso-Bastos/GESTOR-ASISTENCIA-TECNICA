@@ -1,7 +1,7 @@
 "use client";
 
 import { Archive, Lock, Plus, Save, Search, Trash2 } from "lucide-react";
-import { useActionState, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useActionState, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   getProductCategoryBasePrice,
   productCategories,
@@ -13,6 +13,7 @@ import {
   deleteProductModelTemplateAction,
   disableProductModelTemplateAction,
   updateProductModelTemplateAction,
+  type OutflowProduct,
   type ProductActionState,
   type ProductModelTemplate
 } from "./actions";
@@ -55,21 +56,29 @@ function LockIndicator({ shown }: { shown?: boolean }) {
 function StockFields({
   template,
   lockedFields,
-  values
+  values,
+  fieldError,
+  errorId,
+  expand
 }: {
   template?: ProductModelTemplate;
   lockedFields?: ReadonlySet<ReusableField>;
   values?: ProductActionState["values"];
+  fieldError?: string;
+  errorId?: string;
+  expand?: boolean;
 }) {
   const inputClass = "h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none focus:ring-2 focus:ring-focus";
-  return <details className="rounded-md border border-line p-3 sm:col-span-2">
+  const errorProps = (field: string) => fieldError === field ? { "aria-invalid": true, "aria-describedby": errorId } : {};
+  return <details open={expand || undefined} className="rounded-md border border-line p-3 sm:col-span-2">
     <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-body">Estoque</summary>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
-      {!template && <label className="grid gap-2 text-sm text-body"><span>Estoque inicial (opcional)<LockIndicator shown={lockedFields?.has("initial_stock")} /></span><input name="initial_stock" type="number" step={1} min={0} max={2147483647} defaultValue={String(values?.initial_stock ?? 0)} className={inputClass} /></label>}
-      <label className="grid gap-2 text-sm text-body"><span>Estoque mínimo<LockIndicator shown={lockedFields?.has("minimum_stock")} /></span><input name="minimum_stock" type="number" step={1} min={0} max={2147483647} defaultValue={template?.minimum_stock ?? String(values?.minimum_stock ?? 0)} className={inputClass} /></label>
+      {!template && <label className="grid gap-2 text-sm text-body"><span>Estoque inicial (opcional)<LockIndicator shown={lockedFields?.has("initial_stock")} /></span><input {...errorProps("initial_stock")} name="initial_stock" type="number" step={1} min={0} max={2147483647} defaultValue={String(values?.initial_stock ?? 0)} className={inputClass} /></label>}
+      <label className="grid gap-2 text-sm text-body"><span>Estoque mínimo<LockIndicator shown={lockedFields?.has("minimum_stock")} /></span><input {...errorProps("minimum_stock")} name="minimum_stock" type="number" step={1} min={0} max={2147483647} defaultValue={template?.minimum_stock ?? String(values?.minimum_stock ?? 0)} className={inputClass} /></label>
       <label className="grid gap-2 text-sm text-body">
         <span>Reposição extra<LockIndicator shown={lockedFields?.has("replenishment_extra")} /></span>
         <input
+          {...errorProps("replenishment_extra")}
           name="replenishment_extra"
           type="number"
           step={1}
@@ -80,13 +89,13 @@ function StockFields({
         />
         <span className="text-xs text-muted">Quantidade adicional sugerida para compra quando o estoque atingir o mínimo.</span>
       </label>
-      <label className="grid gap-2 text-sm text-body"><span>Custo unitário (opcional)<LockIndicator shown={lockedFields?.has("unit_cost")} /></span><input name="unit_cost" inputMode="decimal" defaultValue={values ? String(values.unit_cost ?? "") : String(template?.unit_cost ?? "").replace(".", ",")} placeholder="4,00" className={inputClass} /></label>
+      <label className="grid gap-2 text-sm text-body"><span>Custo unitário (opcional)<LockIndicator shown={lockedFields?.has("unit_cost")} /></span><input {...errorProps("unit_cost")} name="unit_cost" inputMode="decimal" defaultValue={values ? String(values.unit_cost ?? "") : String(template?.unit_cost ?? "").replace(".", ",")} placeholder="4,00" className={inputClass} /></label>
       {template && <p className="text-sm text-muted sm:col-span-2">Saldo atual: {template.stock_quantity} un. Para mudar a quantidade, use <Link className="text-accent underline" href={`/estoque/${template.id}?tipo=adjustment`}>Ajustar estoque</Link>.</p>}
     </div>
   </details>;
 }
 
-function StateMessage({ state }: { state: ProductActionState }) {
+function StateMessage({ state, id }: { state: ProductActionState; id?: string }) {
   const message = state.error || state.success;
 
   if (!message) {
@@ -95,6 +104,7 @@ function StateMessage({ state }: { state: ProductActionState }) {
 
   return (
     <p
+      id={id}
       role={state.error ? "alert" : "status"}
       className={
         state.error
@@ -110,16 +120,20 @@ function StateMessage({ state }: { state: ProductActionState }) {
 function CategorySelect({
   name = "category",
   onChange,
-  value
+  value,
+  errorId
 }: {
   name?: string;
   onChange: (value: ProductCategory) => void;
   value: ProductCategory;
+  errorId?: string;
 }) {
   return (
     <select
       className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
       name={name}
+      aria-invalid={errorId ? true : undefined}
+      aria-describedby={errorId}
       onChange={(event) => onChange(event.target.value as ProductCategory)}
       value={value}
     >
@@ -153,7 +167,16 @@ const subscribeToHydration = () => () => {};
 const getClientHydration = () => true;
 const getServerHydration = () => false;
 
-function CreateTemplateForm() {
+type InlineProductCreation = {
+  name: string;
+  category: ProductCategory;
+  onSelect: (product: OutflowProduct, created: boolean) => void;
+  onCancel: () => void;
+  onSavingChange: (saving: boolean) => void;
+};
+
+export function CreateTemplateForm({ inline }: { inline?: InlineProductCreation } = {}) {
+  const errorId = useId();
   const isHydrated = useSyncExternalStore(subscribeToHydration, getClientHydration, getServerHydration);
   const [nativeState, nativeAction, isNativePending] = useActionState(
     createProductModelTemplateAction,
@@ -162,7 +185,7 @@ function CreateTemplateForm() {
   const [state, setState] = useState<ProductActionState | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [category, setCategory] = useState<ProductCategory>(() =>
-    productCategories.find((option) => option === nativeState.values?.category) ?? "screen_protector"
+    productCategories.find((option) => option === nativeState.values?.category) ?? inline?.category ?? "screen_protector"
   );
   const [lockedFields, setLockedFields] = useState<ReadonlySet<ReusableField>>(new Set());
   const [fieldValues, setFieldValues] = useState<Record<ReusableField, string>>(() => ({
@@ -190,6 +213,7 @@ function CreateTemplateForm() {
   }
 
   function updatePreview(event: FormEvent<HTMLFormElement>) {
+    if (inline) return;
     const data = new FormData(event.currentTarget);
     setFieldValues({
       category: String(data.get("category") ?? reusableDefaults.category),
@@ -210,6 +234,7 @@ function CreateTemplateForm() {
     const continueRegistration = submitter?.getAttribute("value") === "next";
     const data = new FormData(form);
     submitting.current = true;
+    inline?.onSavingChange(true);
     setIsPending(true);
     setState(initialState);
 
@@ -217,7 +242,16 @@ function CreateTemplateForm() {
     try {
       const result = await createProductModelTemplateAction(initialState, data);
       if (result?.error || !result?.success) {
-        setState({ error: result?.error || unknownResult });
+        setState(result?.error ? result : { error: unknownResult });
+        return;
+      }
+
+      if (inline) {
+        if (result.createdProduct?.id && result.createdProduct.is_active) {
+          inline.onSelect(result.createdProduct, true);
+        } else {
+          setState({ error: unknownResult });
+        }
         return;
       }
 
@@ -248,13 +282,17 @@ function CreateTemplateForm() {
       setState({ error: unknownResult });
     } finally {
       submitting.current = false;
+      inline?.onSavingChange(false);
       setIsPending(false);
     }
   }
 
+  const message = state ?? nativeState;
+  const errorProps = (field: string) => message.fieldError === field ? { "aria-invalid": true, "aria-describedby": errorId } : {};
+
   return (
-    <article className="grid min-w-0 gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <article className={inline ? "min-w-0" : "grid min-w-0 gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:p-5"}>
+      {!inline && <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs font-medium uppercase text-accent">Novo produto</p>
           <h2 className="mt-1 text-lg font-semibold text-foreground">Produto cadastrado</h2>
@@ -319,14 +357,14 @@ function CreateTemplateForm() {
             </div>
           </div>
         </details>
-      </div>
+      </div>}
 
       <form action={nativeAction} onSubmit={submit} onChange={updatePreview} className="grid gap-4">
         <fieldset disabled={isSaving} className="grid min-w-0 gap-4 sm:grid-cols-2">
           <legend className="sr-only">Dados do novo produto</legend>
           <label className="grid min-w-0 gap-2 text-sm font-medium text-body">
             <span>Categoria<LockIndicator shown={lockedFields.has("category")} /></span>
-            <CategorySelect onChange={setCategory} value={category} />
+            <CategorySelect onChange={setCategory} value={category} errorId={message.fieldError === "category" ? errorId : undefined} />
             <CategoryBasePriceText category={category} />
           </label>
 
@@ -336,6 +374,7 @@ function CreateTemplateForm() {
               className="h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
               inputMode="decimal"
               defaultValue={String(nativeState.values?.default_price ?? "")}
+              {...errorProps("default_price")}
               name="default_price"
               placeholder="25,00"
             />
@@ -346,7 +385,8 @@ function CreateTemplateForm() {
             <input
               className="h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
               maxLength={120}
-              defaultValue={String(nativeState.values?.model_name ?? "")}
+              defaultValue={String(nativeState.values?.model_name ?? inline?.name ?? "")}
+              {...errorProps("model_name")}
               name="model_name"
               ref={modelName}
               required
@@ -356,29 +396,38 @@ function CreateTemplateForm() {
           <label className="flex min-h-11 items-center gap-3 text-sm font-medium text-body sm:col-span-2">
             <input
               className="size-4 rounded border-line-strong text-accent focus:ring-focus"
-              defaultChecked={nativeState.values?.is_active !== false}
-              name="is_active"
+              defaultChecked={inline ? true : nativeState.values?.is_active !== false}
+              disabled={Boolean(inline)}
+              name={inline ? undefined : "is_active"}
               type="checkbox"
             />
-            Ativo
+            {inline ? "Ativo para uso na saída" : "Ativo"}
           </label>
+          {inline && <input type="hidden" name="is_active" value="on" />}
 
-          <StockFields lockedFields={lockedFields} values={nativeState.values} />
+          <StockFields lockedFields={lockedFields} values={nativeState.values} fieldError={message.fieldError} errorId={errorId} expand={Boolean(inline)} />
         </fieldset>
-        <StateMessage state={state ?? nativeState} />
+        <StateMessage state={message} id={errorId} />
         <div className="grid gap-2 sm:flex sm:flex-wrap">
           <button className={secondaryButtonClass} disabled={isSaving} type="submit" value="create">
             <Plus className="size-4" aria-hidden="true" />
-            Criar produto
+            {inline ? "Criar e selecionar produto" : "Criar produto"}
           </button>
-          <button
+          {inline ? (
+            <button className={secondaryButtonClass} type="button" disabled={isSaving} onClick={inline.onCancel}>Cancelar</button>
+          ) : <button
             className="inline-flex min-h-11 items-center justify-center rounded-md bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50"
             disabled={!isHydrated || isSaving}
             type="submit"
             value="next"
           >
             Salvar e cadastrar próximo
-          </button>
+          </button>}
+          {inline && message.duplicateProduct?.is_active && (
+            <button className={secondaryButtonClass} type="button" disabled={isSaving} onClick={() => {
+              if (message.duplicateProduct) inline.onSelect(message.duplicateProduct, false);
+            }}>Selecionar produto existente</button>
+          )}
         </div>
         {isSaving && <p className="text-sm text-muted" role="status">Criando produto…</p>}
       </form>

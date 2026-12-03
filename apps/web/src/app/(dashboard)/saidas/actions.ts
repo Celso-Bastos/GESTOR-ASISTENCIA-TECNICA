@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { z } from "zod";
 import { getCurrentUser, requireAuth } from "@/lib/auth/queries";
 import {
   getCurrentOrganization,
@@ -10,6 +11,8 @@ import {
 } from "@/lib/organization/queries";
 import {
   currentMonthRange,
+  productCategories,
+  productCategoryLabels,
   type ProductCategory
 } from "@/lib/products/format";
 import { groupRestockOutflows } from "@/lib/products/restock";
@@ -28,6 +31,9 @@ export type ProductActionState = {
   error?: string;
   success?: string;
   values?: Record<string, string | boolean>;
+  fieldError?: string;
+  createdProduct?: OutflowProduct;
+  duplicateProduct?: OutflowProduct;
 };
 
 export type ProductModelTemplate = {
@@ -46,6 +52,10 @@ export type ProductModelTemplate = {
   updated_at: string | null;
   deleted_at: string | null;
 };
+
+export type OutflowProduct = Pick<ProductModelTemplate,
+  "id" | "category" | "model_name" | "default_price" | "stock_quantity" | "is_active"
+>;
 
 export type ProductOutflow = {
   inventory_tracked: boolean;
@@ -104,6 +114,19 @@ export type RestockReport = {
 
 const MODEL_TEMPLATE_SELECT =
   "id, organization_id, category, model_name, default_price, stock_quantity, minimum_stock, replenishment_extra, unit_cost, is_active, created_by, created_at, updated_at, deleted_at";
+
+const OUTFLOW_PRODUCT_SELECT = "id, category, model_name, default_price, stock_quantity, is_active";
+const PRODUCT_SEARCH_LIMIT = 20;
+const productSearchSchema = z.string().trim().min(1).max(120);
+
+function literalProductPattern(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+
+function normalizeCategorySearch(value: string) {
+  return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("pt-BR").replace(/\s+/g, " ");
+}
 
 const OUTFLOW_SELECT =
   "id, organization_id, category, model_template_id, custom_model_name, quantity, unit_price, total_price, sold_at, customer_id, notes, created_by, created_at, updated_at, deleted_at, inventory_tracked, product_model_templates(id, model_name), customers(id, name)";
@@ -210,24 +233,19 @@ async function findActiveTemplateDuplicate({
   const supabase = await createClient();
   let query = supabase
     .from("product_model_templates")
-    .select("id, category, model_name, default_price")
+    .select(OUTFLOW_PRODUCT_SELECT)
     .eq("organization_id", organizationId)
     .eq("category", category)
     .eq("is_active", true)
     .is("deleted_at", null)
-    .ilike("model_name", modelName)
+    .regexIMatch("model_name", `^${literalProductPattern(modelName)}$`)
     .limit(1);
 
   if (ignoredId) {
     query = query.neq("id", ignoredId);
   }
 
-  const { data, error } = await query.maybeSingle<{
-    id: string;
-    category: ProductCategory;
-    model_name: string;
-    default_price: number | string | null;
-  }>();
+  const { data, error } = await query.maybeSingle<OutflowProduct>();
 
   if (error) {
     console.error("Erro ao verificar duplicidade de modelo:", error);
@@ -352,6 +370,67 @@ export async function getProductModelTemplates(input?: {
   return data ?? [];
 }
 
+export async function getInitialOutflowProduct(templateId?: string) {
+  const parsed = z.uuid().safeParse(templateId);
+  if (!parsed.success) return null;
+
+  const organization = await requireOrganization();
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("product_model_templates")
+    .select(OUTFLOW_PRODUCT_SELECT)
+    .eq("organization_id", organization.id)
+    .eq("id", parsed.data)
+    .eq("is_active", true)
+    .is("deleted_at", null)
+    .maybeSingle<OutflowProduct>();
+  if (error) console.error("Erro ao carregar produto inicial da saída:", error);
+  return error ? null : data;
+}
+
+export async function searchOutflowProducts(term: string): Promise<
+  { products: OutflowProduct[]; hasMore: boolean } | { error: string }
+> {
+  const parsed = productSearchSchema.safeParse(term);
+  if (!parsed.success) return { error: "Digite de 1 a 120 caracteres para pesquisar." };
+
+  const context = await getProductActionContext();
+  if (!context.ok) return { error: context.error };
+
+  const supabase = await createClient();
+  const baseQuery = () => supabase.from("product_model_templates")
+    .select(OUTFLOW_PRODUCT_SELECT)
+    .eq("organization_id", context.organization.id)
+    .eq("is_active", true)
+    .is("deleted_at", null)
+    .order("model_name")
+    .order("id")
+    .limit(PRODUCT_SEARCH_LIMIT + 1);
+
+  const normalizedTerm = normalizeCategorySearch(parsed.data);
+  const category = [...productCategories].sort((a, b) => productCategoryLabels[b].length - productCategoryLabels[a].length).find((value) => {
+    const label = normalizeCategorySearch(productCategoryLabels[value]);
+    return normalizedTerm === label || normalizedTerm.startsWith(label + " ");
+  });
+  const queries = [baseQuery().regexIMatch("model_name", literalProductPattern(parsed.data))];
+  if (category) {
+    const labelWords = productCategoryLabels[category].split(" ").length;
+    const model = parsed.data.split(/\s+/).slice(labelWords).join(" ");
+    const query = baseQuery().eq("category", category);
+    queries.push(model ? query.regexIMatch("model_name", literalProductPattern(model)) : query);
+  }
+
+  const results = await Promise.all(queries.map((query) => query.returns<OutflowProduct[]>()));
+  for (const { data, error } of results) {
+    if (error || !Array.isArray(data)) {
+      console.error("Erro ao pesquisar produtos da saída:", error);
+      return { error: "Não foi possível concluir a pesquisa. Tente novamente." };
+    }
+  }
+
+  const products = [...new Map(results.flatMap(({ data }) => (data ?? []).map((product) => [product.id, product] as const))).values()];
+  return { products: products.slice(0, PRODUCT_SEARCH_LIMIT), hasMore: products.length > PRODUCT_SEARCH_LIMIT };
+}
+
 export async function createProductModelTemplateAction(
   _prevState: ProductActionState,
   formData: FormData
@@ -368,15 +447,17 @@ export async function createProductModelTemplateAction(
   if (!parsed.success) {
     return {
       error: parsed.error.issues[0]?.message ?? "Revise os dados do modelo.",
+      fieldError: String(parsed.error.issues[0]?.path[0] ?? ""),
       values
     };
   }
 
-  const duplicate = await findActiveTemplateDuplicate({
+  const duplicateLookup = {
     organizationId: context.organization.id,
     category: parsed.data.category,
     modelName: parsed.data.model_name
-  });
+  };
+  const duplicate = await findActiveTemplateDuplicate(duplicateLookup);
 
   if (duplicate.error) {
     return { error: duplicate.error, values };
@@ -384,13 +465,15 @@ export async function createProductModelTemplateAction(
 
   if (duplicate.template) {
     return {
-      error: "Ja existe um modelo ativo com esse nome nesta categoria.",
+      error: friendlyModelError("23505"),
+      fieldError: "model_name",
+      duplicateProduct: duplicate.template,
       values
     };
   }
 
   const supabase = await createClient();
-  const { error } = await supabase.from("product_model_templates").insert({
+  const { data, error } = await supabase.from("product_model_templates").insert({
     organization_id: context.organization.id,
     category: parsed.data.category,
     model_name: parsed.data.model_name,
@@ -401,19 +484,27 @@ export async function createProductModelTemplateAction(
     unit_cost: parsed.data.unit_cost ?? null,
     is_active: parsed.data.is_active,
     created_by: context.userId
-  });
+  }).select(OUTFLOW_PRODUCT_SELECT).single<OutflowProduct>();
 
   if (error) {
     console.error("Erro ao criar modelo de produto:", error);
-    return { error: friendlyModelError(error.code), values };
+    const conflict = error.code === "23505" ? await findActiveTemplateDuplicate(duplicateLookup) : undefined;
+    return {
+      error: friendlyModelError(error.code),
+      fieldError: error.code === "23505" ? "model_name" : undefined,
+      duplicateProduct: conflict?.template ?? undefined,
+      values
+    };
   }
+
+  if (!data?.id) return { error: "Não foi possível confirmar o cadastro. Confira os produtos antes de tentar novamente.", values };
 
   revalidateInventory();
   revalidatePath("/saidas");
   revalidatePath("/saidas/nova");
   revalidatePath("/saidas/modelos");
 
-  return { success: "Modelo criado." };
+  return { success: "Modelo criado.", createdProduct: data };
 }
 
 export async function updateProductModelTemplateAction(

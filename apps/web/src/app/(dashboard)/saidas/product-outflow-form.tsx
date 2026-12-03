@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { PackagePlus, Save } from "lucide-react";
-import { useMemo, useState } from "react";
-import { useActionState } from "react";
+import { useActionState, useRef, useState } from "react";
 import {
   getSuggestedUnitPrice,
   formatCurrencyBRL,
@@ -16,29 +15,30 @@ import {
   createProductOutflowAction,
   updateProductOutflowAction,
   type ProductOutflow,
+  type OutflowProduct,
   type CustomerOption,
   type ProductActionState,
   type ProductModelTemplate
 } from "./actions";
+import { OutflowProductDrawer, OutflowProductPicker } from "./outflow-product-picker";
 
 type ProductOutflowFormProps = {
-  templates: ProductModelTemplate[];
+  templates?: ProductModelTemplate[];
   customers: CustomerOption[];
   today: string;
   outflow?: ProductOutflow;
-  initialTemplateId?: string;
+  initialTemplate?: OutflowProduct | null;
 };
 
 const initialState: ProductActionState = {};
 
 export function ProductOutflowForm({
-  templates,
+  templates = [],
   customers,
   today,
   outflow,
-  initialTemplateId
+  initialTemplate
 }: ProductOutflowFormProps) {
-  const initialTemplate = templates.find(template => template.id === initialTemplateId && template.is_active);
   const [state, action, isPending] = useActionState(
     outflow ? updateProductOutflowAction.bind(null, outflow.id) : createProductOutflowAction,
     initialState
@@ -46,49 +46,60 @@ export function ProductOutflowForm({
   const [category, setCategory] = useState<ProductCategory>(
     (state.values?.category as ProductCategory) || outflow?.category || initialTemplate?.category || "screen_protector"
   );
-  const [templateId, setTemplateId] = useState(
-    String(state.values?.model_template_id ?? outflow?.model_template_id ?? initialTemplate?.id ?? "")
+  const [selectedTemplate, setSelectedTemplate] = useState<OutflowProduct | null>(() =>
+    outflow
+      ? templates.find((item) => item.id === (state.values?.model_template_id ?? outflow.model_template_id)) ?? null
+      : initialTemplate ?? null
   );
+  const templateId = selectedTemplate?.id ?? "";
   const [unitPrice, setUnitPrice] = useState(
-    String(state.values?.unit_price ?? outflow?.unit_price ?? getSuggestedUnitPrice(category, initialTemplate)).replace(".", ",")
+    String(state.values?.unit_price ?? outflow?.unit_price ?? getSuggestedUnitPrice(category, selectedTemplate)).replace(".", ",")
   );
   const [customModelName, setCustomModelName] = useState(
     String(state.values?.custom_model_name ?? outflow?.custom_model_name ?? "")
   );
   const [quantity, setQuantity] = useState(String(outflow?.quantity ?? 1));
+  const [query, setQuery] = useState("");
+  const [drawerName, setDrawerName] = useState<string | null>(null);
+  const [selectionMessage, setSelectionMessage] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const editedUnitPrice = useRef(false);
   const total = Number(quantity) * (parseCurrencyInput(unitPrice) ?? 0);
-  const selectedTemplate = templates.find(template => template.id === templateId);
   const previewQuantity = selectedTemplate && (!outflow || outflow.inventory_tracked) ? selectedTemplate.stock_quantity
     + (outflow?.model_template_id === templateId ? outflow.quantity : 0) - Number(quantity) : null;
-  const activeTemplates = useMemo(
-    () => templates.filter((template) => template.is_active || template.id === outflow?.model_template_id),
-    [templates, outflow?.model_template_id]
-  );
+  const activeTemplates = templates.filter((template) => template.is_active || template.id === outflow?.model_template_id);
+
+  function applySuggestedPrice(value: ProductCategory, product?: OutflowProduct | null) {
+    // A edição mantém o comportamento anterior. Na criação, respeite o preço digitado.
+    if (outflow || !editedUnitPrice.current) {
+      setUnitPrice(String(getSuggestedUnitPrice(value, product)).replace(".", ","));
+    }
+  }
 
   function handleCategoryChange(value: ProductCategory) {
     setCategory(value);
-    setTemplateId("");
-    setUnitPrice(String(getSuggestedUnitPrice(value)).replace(".", ","));
+    setSelectedTemplate(null);
+    setSelectionMessage("");
+    applySuggestedPrice(value);
   }
 
-  function handleTemplateChange(value: string) {
-    setTemplateId(value);
-
-    const template = activeTemplates.find((item) => item.id === value);
-
-    if (!template) {
-      setUnitPrice(String(getSuggestedUnitPrice(category)).replace(".", ","));
-      return;
+  function selectProduct(product: OutflowProduct | null) {
+    setSelectedTemplate(product);
+    setSelectionMessage("");
+    setQuery("");
+    if (product) {
+      setCategory(product.category);
+      setCustomModelName("");
     }
-
-    setCategory(template.category);
-    setCustomModelName("");
-    setUnitPrice(String(getSuggestedUnitPrice(template.category, template)).replace(".", ","));
+    applySuggestedPrice(product?.category ?? category, product);
+    searchInput.current?.focus();
   }
 
-  return (
+  const outflowForm = (
     <form action={action} className="grid w-full max-w-3xl gap-5">
       <div className="grid gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:grid-cols-2 sm:p-5">
+        {!outflow && <input type="hidden" name="model_template_id" value={templateId} />}
+
         <label className="grid gap-2 text-sm font-medium text-body">
           Categoria/produto base
           <select
@@ -107,12 +118,12 @@ export function ProductOutflowForm({
           </select>
         </label>
 
-        <label className="grid gap-2 text-sm font-medium text-body">
+        {outflow ? <label className="grid gap-2 text-sm font-medium text-body">
           Usar produto na saida
           <select
             className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
             name="model_template_id"
-            onChange={(event) => handleTemplateChange(event.target.value)}
+            onChange={(event) => selectProduct(activeTemplates.find((item) => item.id === event.target.value) ?? null)}
             value={templateId}
           >
             <option value="">Sem produto cadastrado</option>
@@ -122,7 +133,7 @@ export function ProductOutflowForm({
               </option>
             ))}
           </select>
-        </label>
+        </label> : null}
 
         <label className="grid gap-2 text-sm font-medium text-body sm:col-span-2">
           Modelo digitado
@@ -157,7 +168,10 @@ export function ProductOutflowForm({
             className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
             inputMode="decimal"
             name="unit_price"
-            onChange={(event) => setUnitPrice(event.target.value)}
+            onChange={(event) => {
+              editedUnitPrice.current = true;
+              setUnitPrice(event.target.value);
+            }}
             placeholder="25,00"
             required
             value={unitPrice}
@@ -239,5 +253,36 @@ export function ProductOutflowForm({
         </Link>
       </div>
     </form>
+  );
+
+  return (
+    <div className="grid w-full max-w-3xl gap-5">
+      {!outflow && (
+        <div className="grid min-w-0 gap-2 rounded-md border border-line bg-surface p-4 shadow-sm sm:p-5">
+          <OutflowProductPicker
+            query={query}
+            onQueryChange={setQuery}
+            selected={selectedTemplate}
+            onSelect={selectProduct}
+            onClear={() => selectProduct(null)}
+            onCreate={setDrawerName}
+            searchInput={searchInput}
+            disabled={isPending}
+          />
+          {selectionMessage && <p role="status" className="text-sm text-success">{selectionMessage}</p>}
+        </div>
+      )}
+      {outflowForm}
+      {drawerName !== null && <OutflowProductDrawer
+        name={drawerName}
+        category={category}
+        onClose={() => setDrawerName(null)}
+        onSelect={(product, created) => {
+          setDrawerName(null);
+          selectProduct(product);
+          setSelectionMessage(created ? "Produto cadastrado e selecionado." : "Produto existente selecionado.");
+        }}
+      />}
+    </div>
   );
 }
