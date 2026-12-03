@@ -66,7 +66,7 @@ test('status único: negativo, esgotado, baixo inclusive no mínimo, OK',()=>{
 test('valor ignora saldo negativo e custo ausente; reposição usa déficit e categorias reais',()=>{
   const {getInventorySummary,getStockRestock,formatStockRestockList}=loader()('src/lib/products/inventory.ts');
   const items=[item(),item({id:'b',stock_quantity:-1}),item({id:'c',stock_quantity:0,unit_cost:null}),item({id:'d',stock_quantity:10,unit_cost:null}),item({id:'e',is_active:false})];
-  assert.deepEqual(getInventorySummary(items),{units:15,belowMinimum:4,empty:1,negative:1,value:24});
+  assert.deepEqual(getInventorySummary(items),{units:15,needingRestock:3,empty:1,negative:1,value:24});
   assert.deepEqual(getStockRestock(items).map(i=>i.suggested),[2,6,5]);
   const text=formatStockRestockList(items);
   assert.match(text,/Olá![\s\S]*Case[\s\S]*A05 — repor 6/);
@@ -103,7 +103,7 @@ test('visão geral apresenta ações, preços distintos, badges sem cores fixas 
   const load=loader(boundaries({}));
   const {InventoryOverview}=load('src/app/(dashboard)/estoque/inventory-overview.tsx');
   const html=renderToStaticMarkup(React.createElement(InventoryOverview,{items:[item({stock_quantity:-1})]}));
-  for(const text of ['ESTOQUE NEGATIVO','Entrada','Saída','Ajustar','Histórico','Definir estoque inicial','Custo / Preço de venda']) assert.ok(html.includes(text),text);
+  for(const text of ['Produtos para repor','ESTOQUE NEGATIVO','Entrada','Saída','Ajustar','Histórico','Definir estoque inicial','Custo / Preço de venda']) assert.ok(html.includes(text),text);
   assert.ok(html.includes(`/saidas/nova?modelo=${model}`));assert.match(html,/border-danger-line/);assert.match(html,/grid-cols-2/);assert.doesNotMatch(html,/<table/);
 });
 test('consulta de estoque pagina por organização',async()=>{
@@ -531,20 +531,30 @@ test('Server Actions validam e persistem reposição extra no cadastro e na edi�
   assert.deepEqual(filters.slice(-2), [['id', model], ['organization_id', org]]);
 });
 
-test('extra sugere mínimo mais extra no limite ou abaixo e mantém o déficit para zero', () => {
-  const { getStockRestock } = loader()('src/lib/products/inventory.ts');
-  for (const [stock_quantity, replenishment_extra, is_active, expected] of [
-    [6, 3, true, []],
-    [5, 3, true, [8]],
-    [2, 3, true, [8]],
-    [-2, 3, true, [8]],
-    [5, 0, true, []],
-    [-2, 0, true, [7]],
-    [5, 3, false, []],
-    [5, 2147483647, true, [2147483652]]
+test('reposição inclui ativos no mínimo e mantém sugestões positivas sem alterar o saldo', () => {
+  const { getStockRestock, getInventorySummary } = loader()('src/lib/products/inventory.ts');
+  for (const [stock_quantity, minimum_stock, replenishment_extra, is_active, expected] of [
+    [6, 5, 0, true, []],
+    [6, 5, 3, true, []],
+    [5, 5, 0, true, [1]],
+    [4, 5, 0, true, [1]],
+    [0, 5, 0, true, [5]],
+    [-2, 5, 0, true, [7]],
+    [0, 0, 0, true, [1]],
+    [0, 0, 3, true, [3]],
+    [-2, 0, 0, true, [2]],
+    [5, 5, 3, true, [8]],
+    [2, 5, 3, true, [8]],
+    [-2, 5, 3, true, [8]],
+    [5, 5, 3, false, []],
+    [0, 0, 0, false, []],
+    [5, 5, 2147483647, true, [2147483652]]
   ]) {
-    const rows = getStockRestock([item({ stock_quantity, replenishment_extra, is_active })]);
+    const product = Object.freeze(item({ stock_quantity, minimum_stock, replenishment_extra, is_active }));
+    const rows = getStockRestock([product]);
     assert.deepEqual(rows.map((row) => row.suggested), expected);
+    assert.ok(rows.every((row) => row.stock_quantity === stock_quantity));
+    assert.equal(getInventorySummary([product]).needingRestock, expected.length);
   }
   assert.deepEqual(getStockRestock([item()]).map((row) => row.suggested), [2]);
 });

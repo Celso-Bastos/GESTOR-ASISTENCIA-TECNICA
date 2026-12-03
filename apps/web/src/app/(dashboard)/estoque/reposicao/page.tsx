@@ -32,7 +32,7 @@ export default async function InventoryRestockPage(props: { searchParams?: Promi
   function url(filters: Record<string,string>) { const query = new URLSearchParams(filters); return `/estoque/reposicao?${query.toString()}`; }
   return <section className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
     <h1 className="text-2xl font-semibold text-foreground">Reposição por estoque</h1><InventoryNavigation />
-    <p className="text-sm text-muted">Produtos ativos abaixo do mínimo. Repor = mínimo − saldo atual, inclusive saldo negativo. A lista é um retrato do carregamento; atualize a página após novas movimentações.</p>
+    <p className="text-sm text-muted">A lista inclui produtos ativos com saldo no mínimo ou abaixo. Com reposição extra, a sugestão é o mínimo mais o extra. Com extra zero, sugere o déficit abaixo do mínimo ou 1 unidade quando o saldo está no mínimo. Atualize a página após novas movimentações.</p>
     <nav aria-label="Visões de reposição" className="flex flex-wrap gap-2">{[["todos","Todos"],["categorias","Categorias"],["fornecedores","Fornecedores"],["sem-fornecedor","Sem fornecedor"]].map(([key,label]) => <Link key={key} href={url({visao:key})} aria-current={view===key && !supplierId ? "page" : undefined} className="min-h-11 rounded-md border border-line-strong bg-surface px-3 py-3 text-sm font-semibold text-body aria-[current=page]:bg-accent-soft">{label}</Link>)}</nav>
     <Link href="/relatorios/reposicao" className="min-h-11 py-3 text-accent underline">Consultar histórico mensal de saídas</Link>
     {error ? <p role="alert" className="rounded-md bg-danger-soft p-4 text-danger">{error} Não foi gerada uma lista parcial.</p> : <>

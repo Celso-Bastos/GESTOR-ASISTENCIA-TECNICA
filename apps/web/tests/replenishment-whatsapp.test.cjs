@@ -107,9 +107,9 @@ test('sem fornecedor inclui apenas fornecedor inativo; preferencial inativo não
 test('mensagem única: curta, categorias reais, nomes/Unicode integrais, totais e regras consolidadas',()=>{
  const {formatSupplierRestockList:message}=helpers();const large='Á + & / ? # % 😀 '.repeat(200);
  const text=message([item({stock_quantity:-2}),item({id:modelB,category:'screen_protector',model_name:large,stock_quantity:0}),
- item({id:'minimum',stock_quantity:5}),item({id:'above',stock_quantity:6}),item({id:'inactive',is_active:false}),item({id:'zero',minimum_stock:0,stock_quantity:0})]);
+ item({id:'minimum',model_name:'No mínimo',stock_quantity:5}),item({id:'above',stock_quantity:6}),item({id:'inactive',is_active:false}),item({id:'zero',model_name:'Mínimo zero',minimum_stock:0,stock_quantity:0})]);
  assert.ok(text.includes('Case\n• A05 — repor 7'));assert.ok(text.includes('Película\n• '+large+' — repor 5'));
- assert.match(text,/Total de modelos: 2/);assert.match(text,/Total de unidades: 12/);assert.doesNotMatch(text,/atual:|mínimo:|default_price/);
+ assert.match(text,/No mínimo — repor 1/);assert.match(text,/Mínimo zero — repor 1/);assert.match(text,/Total de modelos: 4/);assert.match(text,/Total de unidades: 14/);assert.doesNotMatch(text,/atual:|mínimo:|default_price/);
  assert.match(message([item()]),/Total de unidades: 2/);assert.match(message([item({minimum_stock:0,stock_quantity:-2})]),/repor 2/);
  assert.equal(message([]),'Nenhum produto precisa de reposição neste filtro.');
 });
@@ -228,33 +228,42 @@ test('Web Share detecta suporte; Clipboard copia texto inteiro e preserva fallba
  }
 });
 
-test('extra no mínimo chega à visão geral, aos filtros, à cópia e ao WhatsApp', async () => {
+test('produtos no mínimo com e sem extra chegam aos filtros, à cópia e ao WhatsApp', async () => {
   const inventory = [
     item({ stock_quantity: 5, replenishment_extra: 3 }),
-    item({ id: modelB, category: 'screen_protector', stock_quantity: 6, replenishment_extra: 3 }),
+    item({ id: modelB, category: 'screen_protector', model_name: 'No limite', stock_quantity: 5, replenishment_extra: 0 }),
     item({ id: modelC, model_name: 'Sem ativo', stock_quantity: 2, replenishment_extra: 10 })
   ];
   const { getSupplierRestock: restock, getRestockIndicators: indicators } = helpers();
   const all = restock(inventory, suppliers, links);
-  assert.deepEqual(indicators(all), { models: 2, units: 23, categories: 1, withoutSupplier: 1 });
+  assert.deepEqual(indicators(all), { models: 3, units: 24, categories: 2, withoutSupplier: 1 });
   assert.equal(all.find((row) => row.id === model).preferred.id, supplierA);
-  for (const supplierId of [supplierA, supplierB]) {
-    assert.deepEqual(restock(inventory, suppliers, links, { supplierId }).map((row) => row.suggested), [8]);
-  }
-  const page = pageLoader({ suppliers, links }, inventory)(pagePath).default;
+  assert.deepEqual(restock(inventory, suppliers, links, { supplierId: supplierA }).map((row) => row.suggested), [8, 1]);
+  assert.deepEqual(restock(inventory, suppliers, links, { supplierId: supplierB }).map((row) => row.suggested), [8]);
+  const unassignedInventory = [...inventory, item({
+    id: '20000000-0000-4000-8000-000000000004', model_name: 'Zero no limite',
+    stock_quantity: 0, minimum_stock: 0, replenishment_extra: 0
+  })];
+  const page = pageLoader({ suppliers, links }, unassignedInventory)(pagePath).default;
   for (const params of [{}, { categoria: 'case' }, { fornecedor: supplierA }]) {
     const html = renderToStaticMarkup(await page({ searchParams: Promise.resolve(params) }));
     assert.match(html, /Copiar lista/);
     assert.match(html, /A05 — repor 8/);
     if (params.fornecedor) {
       const href = html.match(/href="(https:\/\/wa.me\/[^"]+)"/)[1];
-      assert.match(new URL(href).searchParams.get('text'), /A05 — repor 8/);
-      assert.doesNotMatch(html, /Sem ativo — repor/);
+      const message = new URL(href).searchParams.get('text');
+      assert.match(message, /A05 — repor 8/);
+      assert.match(message, /No limite — repor 1/);
+      assert.doesNotMatch(html, /Sem ativo — repor|Zero no limite — repor/);
     } else {
       assert.match(html, /Sem ativo — repor 15/);
     }
   }
   const unassigned = renderToStaticMarkup(await page({ searchParams: Promise.resolve({ visao: 'sem-fornecedor' }) }));
   assert.match(unassigned, /Sem ativo — repor 15/);
-  assert.doesNotMatch(unassigned, /A05 — repor/);
+  assert.match(unassigned, /Zero no limite — repor 1/);
+  assert.doesNotMatch(unassigned, /A05 — repor|No limite — repor/);
+  const category = renderToStaticMarkup(await page({ searchParams: Promise.resolve({ categoria: 'screen_protector' }) }));
+  assert.match(category, /No limite — repor 1/);
+  assert.doesNotMatch(category, /A05 — repor/);
 });

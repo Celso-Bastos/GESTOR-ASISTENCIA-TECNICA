@@ -18,7 +18,7 @@ export function InventoryOverview({ items }: { items: InventoryItem[] }) {
     && item.model_name.toLocaleLowerCase("pt-BR").includes(search.trim().toLocaleLowerCase("pt-BR")));
   return <>
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-      {[["Quantidade total de unidades", summary.units], ["Produtos abaixo do mínimo", summary.belowMinimum], ["Produtos zerados", summary.empty], ["Produtos negativos", summary.negative], ["Valor estimado do estoque", formatCurrencyBRL(summary.value)]].map(([label, value]) =>
+      {[["Quantidade total de unidades", summary.units], ["Produtos para repor", summary.needingRestock], ["Produtos zerados", summary.empty], ["Produtos negativos", summary.negative], ["Valor estimado do estoque", formatCurrencyBRL(summary.value)]].map(([label, value]) =>
         <article key={label} className="min-w-0 rounded-md border border-line bg-surface p-4"><p className="text-sm text-muted">{label}</p><p className="mt-2 break-words text-2xl font-semibold text-foreground">{value}</p></article>)}
     </div>
     <p className="text-sm text-muted">Valor estimado considera apenas quantidades positivas com custo informado. O total de unidades inclui divergências negativas. Produtos inativos também aparecem para conferência.</p>

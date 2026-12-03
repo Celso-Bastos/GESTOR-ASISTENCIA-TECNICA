@@ -28,26 +28,30 @@ export function getStockStatus(quantity: number, minimum: number) {
   return "OK";
 }
 
+function needsRestock(item: InventoryItem) {
+  return item.is_active && item.stock_quantity <= item.minimum_stock;
+}
+
 export function getInventorySummary(items: InventoryItem[]) {
   return items.reduce((summary, item) => {
     summary.units += item.stock_quantity;
-    if (item.stock_quantity < item.minimum_stock) summary.belowMinimum++;
+    if (needsRestock(item)) summary.needingRestock++;
     if (item.stock_quantity === 0) summary.empty++;
     if (item.stock_quantity < 0) summary.negative++;
     // Divergências negativas não são ativos; custo não informado é omitido.
     if (item.unit_cost !== null) summary.value += Math.max(item.stock_quantity, 0) * Number(item.unit_cost);
     return summary;
-  }, { units: 0, belowMinimum: 0, empty: 0, negative: 0, value: 0 });
+  }, { units: 0, needingRestock: 0, empty: 0, negative: 0, value: 0 });
 }
 
 export function getStockRestock(items: InventoryItem[]) {
   return items.flatMap(item => {
-    if (!item.is_active || item.stock_quantity > item.minimum_stock) return [];
+    if (!needsRestock(item)) return [];
     const extra = item.replenishment_extra ?? 0;
     const suggested = extra > 0
       ? item.minimum_stock + extra
-      : item.minimum_stock - item.stock_quantity;
-    return suggested > 0 ? [{ ...item, suggested }] : [];
+      : Math.max(1, item.minimum_stock - item.stock_quantity);
+    return [{ ...item, suggested }];
   })
     .sort((a, b) => a.category.localeCompare(b.category) || a.model_name.localeCompare(b.model_name, "pt-BR"));
 }
