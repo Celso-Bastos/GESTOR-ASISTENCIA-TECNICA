@@ -276,6 +276,7 @@ function registrationForm(save) {
     default_price: '',
     initial_stock: '0',
     minimum_stock: '0',
+    replenishment_extra: '0',
     unit_cost: '',
     is_active: 'on'
   };
@@ -395,28 +396,31 @@ test('cadastro em sequência preserva os valores enviados dos campos selecionado
 
   registration.fill({
     category: 'case', model_name: 'A05', default_price: '24,90',
-    unit_cost: '4,50', minimum_stock: '3', initial_stock: '2', is_active: ''
+    unit_cost: '4,50', minimum_stock: '3', replenishment_extra: '3', initial_stock: '2', is_active: ''
   });
   registration.lock('category', true);
   assert.equal(registration.locked('category'), true);
   registration.lock('default_price', true);
   registration.lock('initial_stock', true);
+  registration.lock('replenishment_extra', true);
   registration.lock('minimum_stock', true);
   registration.lock('minimum_stock', false);
   await registration.submit();
 
   assert.equal(submissions[0].initial_stock, '2');
   assert.equal(submissions[0].unit_cost, '4,50');
+  assert.equal(submissions[0].replenishment_extra, '3');
   assert.deepEqual(registration.values(), {
-    ...registration.defaults, category: 'case', default_price: '24,90', initial_stock: '2'
+    ...registration.defaults, category: 'case', default_price: '24,90', initial_stock: '2', replenishment_extra: '3'
   });
   assert.equal(registration.focused(), true);
 
-  registration.fill({ category: 'cable', model_name: 'A15', default_price: '17,90' });
+  registration.fill({ category: 'cable', model_name: 'A15', default_price: '17,90', replenishment_extra: '10' });
   assert.equal(registration.values().default_price, '17,90');
   await registration.submit();
   assert.equal(submissions[1].default_price, '17,90');
   assert.equal(registration.values().category, 'cable');
+  assert.equal(registration.values().replenishment_extra, '10');
   assert.equal(registration.values().default_price, '17,90');
 
   registration.unlockAll();
@@ -472,10 +476,75 @@ test('criação comum mantém a categoria e edição mantém suas ações própr
   assert.deepEqual(registration.values(), { ...registration.defaults, category: 'case' });
 
   const { ProductModelTemplateManager } = loader(boundaries({}))('src/app/(dashboard)/saidas/product-model-template-manager.tsx');
-  const html = renderToStaticMarkup(React.createElement(ProductModelTemplateManager, { templates: [item()] }));
+  const html = renderToStaticMarkup(React.createElement(ProductModelTemplateManager, { templates: [item({ replenishment_extra: 7 })] }));
   assert.equal((html.match(/Travar campos/g) || []).length, 1);
   assert.equal((html.match(/name="initial_stock"/g) || []).length, 1);
   assert.match(html, /name="unit_cost"[^>]+value="4"/);
+  assert.match(html, /name="replenishment_extra"[^>]+value="0"/);
+  assert.match(html, /name="replenishment_extra"[^>]+value="7"/);
   assert.match(html, /Desativar/);
   assert.match(html, /Excluir/);
+});
+
+test('Server Actions validam e persistem reposição extra no cadastro e na edição', async () => {
+  const writes = [];
+  const filters = [];
+  const query = {
+    select() { return this; },
+    eq(column, value) { filters.push([column, value]); return this; },
+    is() { return this; },
+    ilike() { return this; },
+    limit() { return this; },
+    neq() { return this; },
+    maybeSingle: async () => writes.at(-1)?.operation === 'update'
+      ? { data: { id: model }, error: null }
+      : { data: null, error: null },
+    insert: async (values) => {
+      writes.push({ operation: 'insert', values });
+      return { error: null };
+    },
+    update(values) {
+      writes.push({ operation: 'update', values });
+      return this;
+    }
+  };
+  const client = { from(table) { assert.equal(table, 'product_model_templates'); return query; } };
+  const { createProductModelTemplateAction: create, updateProductModelTemplateAction: update } =
+    loader(boundaries(client))('src/app/(dashboard)/saidas/actions.ts');
+  const base = { category: 'case', model_name: 'A05', initial_stock: '5', minimum_stock: '5', organization_id: 'outra' };
+  for (const replenishment_extra of ['-1', '1.5', '2147483648']) {
+    const invalid = form({ ...base, replenishment_extra });
+    assert.ok((await create({}, invalid)).error);
+    assert.ok((await update(model, {}, invalid)).error);
+  }
+  assert.equal(writes.length, 0);
+  for (const [fields, extra] of [[{}, 0], [{ replenishment_extra: '3' }, 3]]) {
+    assert.ok((await create({}, form({ ...base, ...fields }))).success);
+    assert.equal(writes.at(-1).values.replenishment_extra, extra);
+    assert.equal(writes.at(-1).values.organization_id, org);
+    assert.equal(writes.at(-1).values.stock_quantity, 5);
+  }
+  filters.length = 0;
+  assert.ok((await update(model, {}, form({ ...base, replenishment_extra: '10' }))).success);
+  assert.equal(writes.at(-1).values.replenishment_extra, 10);
+  assert.ok(!Object.hasOwn(writes.at(-1).values, 'stock_quantity'));
+  assert.deepEqual(filters.slice(-2), [['id', model], ['organization_id', org]]);
+});
+
+test('extra sugere mínimo mais extra no limite ou abaixo e mantém o déficit para zero', () => {
+  const { getStockRestock } = loader()('src/lib/products/inventory.ts');
+  for (const [stock_quantity, replenishment_extra, is_active, expected] of [
+    [6, 3, true, []],
+    [5, 3, true, [8]],
+    [2, 3, true, [8]],
+    [-2, 3, true, [8]],
+    [5, 0, true, []],
+    [-2, 0, true, [7]],
+    [5, 3, false, []],
+    [5, 2147483647, true, [2147483652]]
+  ]) {
+    const rows = getStockRestock([item({ stock_quantity, replenishment_extra, is_active })]);
+    assert.deepEqual(rows.map((row) => row.suggested), expected);
+  }
+  assert.deepEqual(getStockRestock([item()]).map((row) => row.suggested), [2]);
 });

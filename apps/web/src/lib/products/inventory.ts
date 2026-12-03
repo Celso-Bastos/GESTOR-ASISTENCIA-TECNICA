@@ -6,6 +6,7 @@ export type InventoryItem = {
   model_name: string;
   stock_quantity: number;
   minimum_stock: number;
+  replenishment_extra: number;
   unit_cost: number | string | null;
   default_price: number | string | null;
   is_active: boolean;
@@ -40,8 +41,14 @@ export function getInventorySummary(items: InventoryItem[]) {
 }
 
 export function getStockRestock(items: InventoryItem[]) {
-  return items.filter(item => item.is_active && item.stock_quantity < item.minimum_stock)
-    .map(item => ({ ...item, suggested: item.minimum_stock - item.stock_quantity }))
+  return items.flatMap(item => {
+    if (!item.is_active || item.stock_quantity > item.minimum_stock) return [];
+    const extra = item.replenishment_extra ?? 0;
+    const suggested = extra > 0
+      ? item.minimum_stock + extra
+      : item.minimum_stock - item.stock_quantity;
+    return suggested > 0 ? [{ ...item, suggested }] : [];
+  })
     .sort((a, b) => a.category.localeCompare(b.category) || a.model_name.localeCompare(b.model_name, "pt-BR"));
 }
 

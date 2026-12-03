@@ -45,7 +45,7 @@ export async function getSupplierProduct(productId: string) {
   if (!supplierIdSchema.safeParse(productId).success) return { product: null, error: "Produto inválido." };
   const client = await createClient();
   const { data, error } = await client.from("product_model_templates")
-    .select("id,category,model_name,stock_quantity,minimum_stock,unit_cost,default_price,is_active")
+    .select("id,category,model_name,stock_quantity,minimum_stock,replenishment_extra,unit_cost,default_price,is_active")
     .eq("organization_id", organization.id).eq("id", productId).is("deleted_at", null).maybeSingle<InventoryItem>();
   return { product: data, error: error ? "Não foi possível carregar o produto." : undefined };
 }

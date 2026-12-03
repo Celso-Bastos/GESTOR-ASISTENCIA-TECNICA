@@ -217,6 +217,36 @@ test('Estoque completo: migration real, transações, auditoria e isolamento', a
       assert.match(definition,/for update/i);
       // PGlite possui uma conexão: teste de contenção multi-conexão deve ser repetido em homologação.
     });
+    await t.test('0021 preserva dados e isola a edição de reposição extra por organização', async () => {
+      const modelBefore = (await q('select * from product_model_templates where id=$1', [model])).rows[0];
+      const movementsBefore = await movements();
+      await admin();
+      await db.exec(migration('0021_add_product_replenishment_extra.sql'));
+      await login();
+
+      assert.deepEqual((await q('select * from product_model_templates where id=$1', [model])).rows[0],
+        { ...modelBefore, replenishment_extra: 0 });
+      assert.deepEqual(await movements(), movementsBefore);
+      const insert = (name, extra) => q(`insert into product_model_templates
+        (organization_id, category, model_name, minimum_stock, replenishment_extra)
+        values ($1, 'case', $2, 5, $3) returning id, replenishment_extra, stock_quantity`, [org, name, extra]);
+      const zero = (await insert('Extra zero', 0)).rows[0];
+      assert.equal(zero.replenishment_extra, 0);
+      const positive = (await insert('Extra três', 3)).rows[0];
+      assert.equal(positive.replenishment_extra, 3);
+      assert.equal(positive.stock_quantity, 0);
+      await assert.rejects(insert('Extra negativo', -1), /replenishment_extra_nonnegative/);
+      await assert.rejects(insert('Extra fracionário', '1.5'), /invalid input syntax for type integer/);
+      assert.deepEqual((await q(`update product_model_templates set replenishment_extra=10 where id=$1
+        returning replenishment_extra,stock_quantity`, [positive.id])).rows, [{ replenishment_extra: 10, stock_quantity: 0 }]);
+      assert.deepEqual(await movements(positive.id), []);
+      await assert.rejects(q('update product_model_templates set stock_quantity=1 where id=$1', [positive.id]), /permission denied/);
+      assert.equal((await q('update product_model_templates set replenishment_extra=10 where id=$1 returning id', [otherModel])).rows.length, 0);
+      await assert.rejects(q("insert into product_model_templates(organization_id,category,model_name,replenishment_extra) values($1,'case','Outra loja',3)", [otherOrg]), /row-level security/);
+      await login(otherUser);
+      assert.equal((await q('select replenishment_extra from product_model_templates where id=$1', [otherModel])).rows[0].replenishment_extra, 0);
+      await login();
+    });
     await t.test('RLS: outra organização, vínculo cruzado, usuário sem membership e anônimo', async () => {
       await assert.rejects(move('entry',1,{id:otherModel}), /não encontrado/);
       await assert.rejects(move('entry',1,{id:otherModel,organization:otherOrg}), /não autorizada/);

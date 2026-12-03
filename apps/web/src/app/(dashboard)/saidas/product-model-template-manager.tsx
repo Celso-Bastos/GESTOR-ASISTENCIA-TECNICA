@@ -31,6 +31,7 @@ const reusableFields = {
   default_price: "Valor do modelo",
   initial_stock: "Estoque inicial",
   minimum_stock: "Estoque mínimo",
+  replenishment_extra: "Reposição extra",
   unit_cost: "Custo unitário"
 };
 
@@ -43,6 +44,7 @@ const reusableDefaults: Record<ReusableField, string> = {
   default_price: "",
   initial_stock: "0",
   minimum_stock: "0",
+  replenishment_extra: "0",
   unit_cost: ""
 };
 
@@ -63,6 +65,19 @@ function StockFields({
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
       {!template && <label className="grid gap-2 text-sm text-body"><span>Estoque inicial (opcional)<LockIndicator shown={lockedFields?.has("initial_stock")} /></span><input name="initial_stock" type="number" step={1} min={0} max={2147483647} defaultValue="0" className={inputClass} /></label>}
       <label className="grid gap-2 text-sm text-body"><span>Estoque mínimo<LockIndicator shown={lockedFields?.has("minimum_stock")} /></span><input name="minimum_stock" type="number" step={1} min={0} max={2147483647} defaultValue={template?.minimum_stock ?? 0} className={inputClass} /></label>
+      <label className="grid gap-2 text-sm text-body">
+        <span>Reposição extra<LockIndicator shown={lockedFields?.has("replenishment_extra")} /></span>
+        <input
+          name="replenishment_extra"
+          type="number"
+          step={1}
+          min={0}
+          max={2147483647}
+          defaultValue={template?.replenishment_extra ?? 0}
+          className={inputClass}
+        />
+        <span className="text-xs text-muted">Quantidade adicional sugerida para compra quando o estoque atingir o mínimo.</span>
+      </label>
       <label className="grid gap-2 text-sm text-body"><span>Custo unitário (opcional)<LockIndicator shown={lockedFields?.has("unit_cost")} /></span><input name="unit_cost" inputMode="decimal" defaultValue={String(template?.unit_cost ?? "").replace(".", ",")} placeholder="4,00" className={inputClass} /></label>
       {template && <p className="text-sm text-muted sm:col-span-2">Saldo atual: {template.stock_quantity} un. Para mudar a quantidade, use <Link className="text-accent underline" href={`/estoque/${template.id}?tipo=adjustment`}>Ajustar estoque</Link>.</p>}
     </div>
@@ -160,6 +175,7 @@ function CreateTemplateForm() {
       default_price: String(data.get("default_price") ?? ""),
       initial_stock: String(data.get("initial_stock") ?? ""),
       minimum_stock: String(data.get("minimum_stock") ?? ""),
+      replenishment_extra: String(data.get("replenishment_extra") ?? ""),
       unit_cost: String(data.get("unit_cost") ?? "")
     });
   }

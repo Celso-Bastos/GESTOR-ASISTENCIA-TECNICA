@@ -227,3 +227,34 @@ test('Web Share detecta suporte; Clipboard copia texto inteiro e preserva fallba
   const element=Button({text,label:'Copiar lista'});await React.Children.toArray(element.props.children)[0].props.onClick();if(fail)assert.equal(manual,true);else assert.equal(copied,text);
  }
 });
+
+test('extra no mínimo chega à visão geral, aos filtros, à cópia e ao WhatsApp', async () => {
+  const inventory = [
+    item({ stock_quantity: 5, replenishment_extra: 3 }),
+    item({ id: modelB, category: 'screen_protector', stock_quantity: 6, replenishment_extra: 3 }),
+    item({ id: modelC, model_name: 'Sem ativo', stock_quantity: 2, replenishment_extra: 10 })
+  ];
+  const { getSupplierRestock: restock, getRestockIndicators: indicators } = helpers();
+  const all = restock(inventory, suppliers, links);
+  assert.deepEqual(indicators(all), { models: 2, units: 23, categories: 1, withoutSupplier: 1 });
+  assert.equal(all.find((row) => row.id === model).preferred.id, supplierA);
+  for (const supplierId of [supplierA, supplierB]) {
+    assert.deepEqual(restock(inventory, suppliers, links, { supplierId }).map((row) => row.suggested), [8]);
+  }
+  const page = pageLoader({ suppliers, links }, inventory)(pagePath).default;
+  for (const params of [{}, { categoria: 'case' }, { fornecedor: supplierA }]) {
+    const html = renderToStaticMarkup(await page({ searchParams: Promise.resolve(params) }));
+    assert.match(html, /Copiar lista/);
+    assert.match(html, /A05 — repor 8/);
+    if (params.fornecedor) {
+      const href = html.match(/href="(https:\/\/wa.me\/[^"]+)"/)[1];
+      assert.match(new URL(href).searchParams.get('text'), /A05 — repor 8/);
+      assert.doesNotMatch(html, /Sem ativo — repor/);
+    } else {
+      assert.match(html, /Sem ativo — repor 15/);
+    }
+  }
+  const unassigned = renderToStaticMarkup(await page({ searchParams: Promise.resolve({ visao: 'sem-fornecedor' }) }));
+  assert.match(unassigned, /Sem ativo — repor 15/);
+  assert.doesNotMatch(unassigned, /A05 — repor/);
+});

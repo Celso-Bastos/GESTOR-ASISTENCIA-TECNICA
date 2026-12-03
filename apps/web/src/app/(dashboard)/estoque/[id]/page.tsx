@@ -26,7 +26,7 @@ export default async function InventoryProductPage({ params, searchParams }: {
   const type = tipo === "adjustment" || tipo === "opening_balance" ? tipo : "entry";
   const supabase = await createClient();
   const { data: item, error } = await supabase.from("product_model_templates")
-    .select("id, category, model_name, stock_quantity, minimum_stock, unit_cost, default_price, is_active")
+    .select("id, category, model_name, stock_quantity, minimum_stock, replenishment_extra, unit_cost, default_price, is_active")
     .eq("id", id).eq("organization_id", organization.id).is("deleted_at", null).maybeSingle<InventoryItem>();
   if (error) return <InventoryProductError message={getInventoryErrorMessage(error, "Não foi possível carregar o produto. Tente novamente.")} />;
   if (!item) notFound();

@@ -77,6 +77,11 @@ export const createProductModelTemplateSchema = z.object({
     .max(120, "Use no maximo 120 caracteres no modelo."),
   default_price: optionalMoney,
   minimum_stock: z.coerce.number().int("O mínimo deve ser inteiro.").min(0).max(2147483647).default(0),
+  replenishment_extra: z.coerce.number({ error: "Informe uma quantidade válida para a reposição extra." })
+    .int("A reposição extra deve ser inteira.")
+    .min(0, "A reposição extra deve ser maior ou igual a zero.")
+    .max(2147483647, "A reposição extra deve ser no máximo 2147483647.")
+    .default(0),
   unit_cost: optionalMoney,
   initial_stock: z.coerce.number().int("O estoque inicial deve ser inteiro.").min(0).max(2147483647).default(0),
   is_active: z.boolean().default(true)

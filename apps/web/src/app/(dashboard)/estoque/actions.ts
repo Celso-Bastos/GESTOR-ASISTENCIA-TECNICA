@@ -34,7 +34,7 @@ export async function getInventoryItems() {
   // Paginação explícita evita indicadores parciais pelo limite padrão do Supabase.
   for (let offset = 0; ; offset += 500) {
     const { data, error } = await supabase.from("product_model_templates")
-      .select("id, category, model_name, stock_quantity, minimum_stock, unit_cost, default_price, is_active")
+      .select("id, category, model_name, stock_quantity, minimum_stock, replenishment_extra, unit_cost, default_price, is_active")
       .eq("organization_id", organization.id).is("deleted_at", null)
       .order("id").range(offset, offset + 499).returns<InventoryItem[]>();
     if (error) {

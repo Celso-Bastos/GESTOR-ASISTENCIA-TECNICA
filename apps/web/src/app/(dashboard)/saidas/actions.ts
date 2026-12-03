@@ -38,6 +38,7 @@ export type ProductModelTemplate = {
   default_price: number | string | null;
   stock_quantity: number;
   minimum_stock: number;
+  replenishment_extra: number;
   unit_cost: number | string | null;
   is_active: boolean;
   created_by: string | null;
@@ -102,7 +103,7 @@ export type RestockReport = {
 };
 
 const MODEL_TEMPLATE_SELECT =
-  "id, organization_id, category, model_name, default_price, stock_quantity, minimum_stock, unit_cost, is_active, created_by, created_at, updated_at, deleted_at";
+  "id, organization_id, category, model_name, default_price, stock_quantity, minimum_stock, replenishment_extra, unit_cost, is_active, created_by, created_at, updated_at, deleted_at";
 
 const OUTFLOW_SELECT =
   "id, organization_id, category, model_template_id, custom_model_name, quantity, unit_price, total_price, sold_at, customer_id, notes, created_by, created_at, updated_at, deleted_at, inventory_tracked, product_model_templates(id, model_name), customers(id, name)";
@@ -121,6 +122,7 @@ function modelTemplateFormValues(formData: FormData) {
     model_name: String(formData.get("model_name") ?? ""),
     default_price: String(formData.get("default_price") ?? ""),
     minimum_stock: String(formData.get("minimum_stock") ?? "0"),
+    replenishment_extra: String(formData.get("replenishment_extra") ?? "0"),
     unit_cost: String(formData.get("unit_cost") ?? ""),
     initial_stock: String(formData.get("initial_stock") ?? "0"),
     is_active: formData.get("is_active") === "on"
@@ -395,6 +397,7 @@ export async function createProductModelTemplateAction(
     default_price: parsed.data.default_price ?? null,
     stock_quantity: parsed.data.initial_stock,
     minimum_stock: parsed.data.minimum_stock,
+    replenishment_extra: parsed.data.replenishment_extra,
     unit_cost: parsed.data.unit_cost ?? null,
     is_active: parsed.data.is_active,
     created_by: context.userId
@@ -465,6 +468,7 @@ export async function updateProductModelTemplateAction(
       model_name: parsed.data.model_name,
       default_price: parsed.data.default_price ?? null,
       minimum_stock: parsed.data.minimum_stock,
+      replenishment_extra: parsed.data.replenishment_extra,
       unit_cost: parsed.data.unit_cost ?? null,
       is_active: parsed.data.is_active
     })
