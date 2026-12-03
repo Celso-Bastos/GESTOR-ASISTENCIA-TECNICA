@@ -93,5 +93,62 @@ test('0019: fornecedores N:N, preferencial único, RLS, roles e isolamento no Po
     if(role==='anon')await assert.rejects(q('select * from inventory_suppliers'),/permission denied/);else assert.equal((await q('select * from inventory_suppliers')).rows.length,0);
    }
   });
+
+  await t.test('0022 registra lote atômico e idempotente, respeitando categoria, fornecedor e organização', async () => {
+   await db.exec("reset role; create role service_role nologin; alter table auth.users add column email text, add column raw_app_meta_data jsonb");
+   for(const name of ['0012_account_requests.sql','0013_account_request_password_signup.sql','0021_add_product_replenishment_extra.sql','0022_receive_inventory_replenishment.sql']) await db.exec(sql(name));
+   const newProduct = async (name, category='case') => (await q(
+     'insert into product_model_templates(organization_id,category,model_name,minimum_stock) values($1,$2,$3,1) returning id',
+     [org,category,name])).rows[0].id;
+   const first=await newProduct('Filtro A');
+   const second=await newProduct('Filtro B');
+   const lone=await newProduct('Sem fornecedor','cable');
+   await login();
+   await set(first,a); await set(first,b); await set(second,b);
+   const snapshot=async(id,quantity) => (await q(
+     'select id, stock_quantity as stock, minimum_stock as minimum, replenishment_extra as extra, category, updated_at::text, $2::integer as quantity from product_model_templates where id=$1',
+     [id,quantity])).rows[0];
+   const receive=(key,items,{category=null,supplier=null,without=false,search='',organization=org}={}) =>
+     q('select receive_inventory_replenishment($1,$2,$3,$4,$5,$6,$7) as result',
+       [organization,key,category,supplier,without,search,JSON.stringify(items)]);
+   const balance=async id => (await q('select stock_quantity from product_model_templates where id=$1',[id])).rows[0].stock_quantity;
+   await login(employee);
+   const items=await Promise.all([snapshot(first,1),snapshot(second,3)]);
+   const changed=items.slice().sort((x,y)=>x.id.localeCompare(y.id)); changed[1]={...changed[1],stock:9};
+   await assert.rejects(receive(randomUUID(),changed),/escopo mudou/);
+   assert.deepEqual(await Promise.all([balance(first),balance(second)]),[0,0]);
+   await assert.rejects(receive(randomUUID(),items,{supplier:a}),/fornecedores mudou/);
+   await assert.rejects(receive(randomUUID(),items,{category:'cable'}),/escopo mudou/);
+   await assert.rejects(receive(randomUUID(),items,{without:true}),/fornecedores mudou/);
+   await assert.rejects(receive(randomUUID(),items,{search:'Sem fornecedor'}),/fornecedores mudou/);
+   await assert.rejects(receive(randomUUID(),[{...items[0],id:foreignProduct}]),/escopo mudou/);
+   const key=randomUUID();
+   const scope={category:'case',supplier:a,search:'fíltro a'};
+   const result=await receive(key,[items[0]],scope);
+   assert.deepEqual(result.rows[0].result,{products:1,units:1});
+   assert.deepEqual((await receive(key,[items[0]],scope)).rows,result.rows);
+   await assert.rejects(receive(key,[{...items[0],quantity:2}],scope),/já utilizado/);
+   await assert.rejects(receive(randomUUID(),[items[0]],{supplier:b}),/escopo mudou/);
+   assert.equal(await balance(first),1);
+   assert.equal(await balance(second),0);
+   const ledger=await q('select quantity,quantity_before,quantity_after,created_by,notes from inventory_movements where product_model_template_id=$1',[first]);
+   assert.deepEqual(ledger.rows,[{quantity:1,quantity_before:0,quantity_after:1,created_by:employee,notes:'Lote: '+key}]);
+   await receive(randomUUID(),[await snapshot(lone,2)],{without:true});
+   assert.equal(await balance(lone),2);
+
+   await db.exec('begin');
+   try {
+    await receive(randomUUID(),[await snapshot(second,1)],{supplier:b});
+    const held = await q("select locktype, mode, ((classid::bigint << 32) | objid::bigint)::text as lock_key from pg_locks where locktype='advisory' or relation in ('inventory_suppliers'::regclass,'inventory_product_suppliers'::regclass)");
+    const tenantKey = (await q('select hashtextextended($1::text,22002)::text as key', [org])).rows[0].key;
+    assert.ok(held.rows.some(x=>x.locktype==='advisory'&&x.mode==='ShareLock'&&x.lock_key===tenantKey));
+    assert.ok(!held.rows.some(x=>x.locktype==='relation'&&x.mode==='ShareLock'));
+   } finally { await db.exec('rollback'); }
+   await assert.rejects(receive(randomUUID(),items,{organization:other}),/não autorizado/);
+   await login(nomember);
+   await assert.rejects(receive(randomUUID(),items),/não autorizado/);
+   await login(null,'anon');
+   await assert.rejects(receive(randomUUID(),items),/permission denied/);
+  });
  }finally{await db.close();}
 });

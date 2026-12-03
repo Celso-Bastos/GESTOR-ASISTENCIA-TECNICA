@@ -58,6 +58,7 @@ const queriesPath='src/lib/inventory-suppliers/queries.ts';
 const pagePath='src/app/(dashboard)/estoque/reposicao/page.tsx';
 const supplierBoundary='@/lib/inventory-suppliers/queries';
 const pageLoader=(data={suppliers,links},inventory=items,role='owner')=>loader({...boundaries({}),
+ 'next/navigation':{useRouter:()=>({refresh(){}})},
  '@/lib/organization/queries':{requireOrganization:async()=>({id:org,role})},
  '@/lib/inventory-suppliers/actions':{saveInventorySupplier(){},setInventorySupplierStatus(){},updateProductSupplier(){}},
  [supplierBoundary]:{getInventorySupplierData:async()=>data,getSupplierProduct:async()=>({product:item()})},

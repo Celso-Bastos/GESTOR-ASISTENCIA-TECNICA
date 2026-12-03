@@ -1,11 +1,15 @@
 import Link from "next/link";
+import { requireAuth } from "@/lib/auth/queries";
+import { requireOrganization } from "@/lib/organization/queries";
 import { getStockRestock } from "@/lib/products/inventory";
+import { REPLENISHMENT_BATCH_LIMIT } from "@/lib/products/replenishment-receipt";
 import { productCategories, productCategoryLabels } from "@/lib/products/format";
 import { getInventorySupplierData } from "@/lib/inventory-suppliers/queries";
 import { getSupplierRestock, getRestockIndicators, formatSupplierRestockList } from "@/lib/inventory-suppliers/restock";
 import { getRestockWhatsAppLink } from "@/lib/products/restock-whatsapp";
 import { replenishmentWhatsAppPhoneSchema } from "@/lib/validations/replenishment-whatsapp";
 import { CopyRestockListButton } from "../../relatorios/reposicao/copy-restock-list-button";
+import { ReplenishmentReceipt } from "./replenishment-receipt";
 import { RestockShareControls } from "./restock-share-controls";
 import { getInventoryItems } from "../actions";
 import { InventoryNavigation } from "../inventory-navigation";
@@ -17,7 +21,7 @@ export default async function InventoryRestockPage(props: { searchParams?: Promi
   const value = (key: string) => typeof params[key] === "string" ? params[key].slice(0,120) : "";
   const view = ["categorias","fornecedores","sem-fornecedor"].includes(value("visao")) ? value("visao") : "todos";
   const category = value("categoria"), supplierId = value("fornecedor"), search = value("q");
-  const inventory = await getInventoryItems();
+  const [inventory, user, organization] = await Promise.all([getInventoryItems(), requireAuth(), requireOrganization()]);
   const data = inventory.error ? { suppliers: [], links: [], error: undefined } : await getInventorySupplierData({ productIds: getStockRestock(inventory.items).map(item => item.id) });
   const supplier = data.suppliers.find(s => s.id === supplierId && s.is_active);
   const invalidSupplier = Boolean(supplierId && !supplier);
@@ -35,6 +39,15 @@ export default async function InventoryRestockPage(props: { searchParams?: Promi
     <p className="text-sm text-muted">A lista inclui produtos ativos com saldo no mínimo ou abaixo. Com reposição extra, a sugestão é o mínimo mais o extra. Com extra zero, sugere o déficit abaixo do mínimo ou 1 unidade quando o saldo está no mínimo. Atualize a página após novas movimentações.</p>
     <nav aria-label="Visões de reposição" className="flex flex-wrap gap-2">{[["todos","Todos"],["categorias","Categorias"],["fornecedores","Fornecedores"],["sem-fornecedor","Sem fornecedor"]].map(([key,label]) => <Link key={key} href={url({visao:key})} aria-current={view===key && !supplierId ? "page" : undefined} className="min-h-11 rounded-md border border-line-strong bg-surface px-3 py-3 text-sm font-semibold text-body aria-[current=page]:bg-accent-soft">{label}</Link>)}</nav>
     <Link href="/relatorios/reposicao" className="min-h-11 py-3 text-accent underline">Consultar histórico mensal de saídas</Link>
+    <ReplenishmentReceipt
+      owner={`${organization.id}:${user.id}`}
+      totalRows={error || invalidSupplier ? 0 : rows.length}
+      rows={error || invalidSupplier || rows.length > REPLENISHMENT_BATCH_LIMIT ? [] : rows.map(({ id, model_name, category, stock_quantity, minimum_stock, replenishment_extra, suggested, updated_at }) => ({ id, model_name, category, stock_quantity, minimum_stock, replenishment_extra, suggested, updated_at }))}
+      scope={{ category, supplierId, withoutSupplier: view === "sem-fornecedor", search }}
+      label={[category ? (productCategoryLabels[category as keyof typeof productCategoryLabels] ?? category) : "Todas as categorias",
+        supplier?.name ?? (view === "sem-fornecedor" ? "Sem fornecedor" : "Todos os fornecedores"),
+        search ? `Busca: ${search}` : ""].filter(Boolean).join(" · ")}
+    />
     {error ? <p role="alert" className="rounded-md bg-danger-soft p-4 text-danger">{error} Não foi gerada uma lista parcial.</p> : <>
       <form method="get" className="grid min-w-0 gap-3 rounded-md border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4">
         <input type="hidden" name="visao" value={view} />

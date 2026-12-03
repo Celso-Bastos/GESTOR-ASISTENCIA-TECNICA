@@ -5,6 +5,7 @@ export type InventoryItem = {
   category: ProductCategory;
   model_name: string;
   stock_quantity: number;
+  updated_at?: string | null;
   minimum_stock: number;
   replenishment_extra: number;
   unit_cost: number | string | null;

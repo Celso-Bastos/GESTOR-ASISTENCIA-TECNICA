@@ -127,7 +127,7 @@ test('falha em página posterior não apresenta estoque parcial ou lista para co
   const load=loader(boundaries({from:()=>query}));
   const result=await load('src/app/(dashboard)/estoque/actions.ts').getInventoryItems();
   assert.deepEqual(result.items,[]);assert.ok(result.error);
-  const pageLoader=loader({...boundaries({}), '../actions':{getInventoryItems:async()=>result}});
+  const pageLoader=loader({...boundaries({}), 'next/navigation':{useRouter:()=>({refresh(){}})}, '../actions':{getInventoryItems:async()=>result}});
   const page=pageLoader('src/app/(dashboard)/estoque/reposicao/page.tsx').default;
   const html=renderToStaticMarkup(await page());
   assert.match(html,/Não foi possível carregar/);assert.doesNotMatch(html,/Copiar lista|Nenhum produto abaixo/);
@@ -738,6 +738,7 @@ function clientHarness(overrides, browserGlobals = {}) {
       ...React,
       useActionState: (action, initial) => [initial, action, false],
       useId: () => 'test-id',
+      useSyncExternalStore: (_, getSnapshot) => getSnapshot(),
       useRef(initial) { return hooks[cursor++] ??= { current: initial }; },
       useState(initial) {
         const index = cursor++;
@@ -877,4 +878,86 @@ test('seleção do cadastro preserva o formulário da saída e cancelar só fech
   assert.equal(field(tree, 'sold_at').props.defaultValue, props.today);
   assert.equal(field(tree, 'notes').props.defaultValue, '');
   assert.equal(findElement(tree, (node) => node.props.children === 'Produto cadastrado e selecionado.').props.role, 'status');
+});
+
+
+test('recebimento revisa quantidades e seleção e reenvia somente a mesma operação', async () => {
+  const calls = [];
+  let refreshes = 0;
+  const stored = new Map();
+  const owner = org + ':' + model;
+  const browser = {
+    window: { localStorage: {
+      getItem: (key) => stored.get(key) ?? null,
+      setItem: (key, value) => stored.set(key, value),
+      removeItem: (key) => stored.delete(key)
+    }, dispatchEvent() {} },
+    navigator: { locks: { request: async (_, callback) => callback() } }
+  };
+  const makeHarness = () => clientHarness({
+    'next/navigation': { useRouter: () => ({ refresh: () => { refreshes++; } }) },
+    './receive-replenishment': { receiveReplenishment: async (input) => {
+      calls.push(input);
+      return calls.length === 1 ? { retry: true, error: 'Resultado não confirmado' } : { success: 'Registrado' };
+    } }
+  }, browser);
+  let harness = makeHarness();
+  const receiptPath = 'src/app/(dashboard)/estoque/reposicao/replenishment-receipt.tsx';
+  let { ReplenishmentReceipt } = harness.load(receiptPath);
+  const rows = [item({ suggested: 2, replenishment_extra: 0 }), item({
+    id: '20000000-0000-4000-8000-000000000002', model_name: 'A06', suggested: 2, replenishment_extra: 0
+  })];
+  const scope = { category: 'case', supplierId: '', withoutSupplier: true, search: '' };
+  const dialog = { showModal() { this.open = true; }, close() { this.open = false; }, open: false };
+  const render = (products = rows) => harness.render(ReplenishmentReceipt,
+    { rows: products, totalRows: products.length, owner, scope, label: 'Case · Sem fornecedor' },
+    (tree) => { findElement(tree, (node) => node.type === 'dialog').props.ref.current = dialog; });
+  const button = (tree, text) => findElement(tree, (node) => node.type === 'button' && node.props.children === text);
+  assert.equal(button(render([]), 'Confirmar reposição recebida').props.disabled, true);
+  button(render(), 'Confirmar reposição recebida').props.onClick();
+  assert.equal(dialog.open, true);
+  assert.equal(calls.length, 0);
+  button(render(), 'Cancelar').props.onClick();
+  assert.equal(dialog.open, false);
+  assert.equal(calls.length, 0);
+  button(render(), 'Confirmar reposição recebida').props.onClick();
+  findElement(render(), (node) => node.type === 'input' && node.props.type === 'number').props.onChange({ target: { value: '1' } });
+  const checkboxes = [];
+  findElement(render(), (node) => {
+    if (node.type === 'input' && node.props.type === 'checkbox') checkboxes.push(node);
+    return false;
+  });
+  checkboxes[1].props.onChange({ target: { checked: false } });
+  await button(render(), 'Confirmar recebimento').props.onClick();
+  assert.equal(calls[0].items.length, 1);
+  assert.equal(calls[0].items[0].quantity, 1);
+  assert.deepEqual(calls[0].scope, scope);
+  assert.equal(stored.size, 1);
+  harness = makeHarness();
+  ({ ReplenishmentReceipt } = harness.load(receiptPath));
+  button(render([]), 'Retomar recebimento pendente').props.onClick();
+  await button(render([]), 'Reenviar o mesmo lote').props.onClick();
+  assert.equal(stored.size, 0);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(dialog.open, false);
+  assert.equal(refreshes, 1);
+});
+
+
+test('recebimento envia o termo com o mesmo trim do filtro e confere conta e organização', async () => {
+  const calls = [];
+  const load = loader(boundaries({ rpc: async (...args) => {
+    calls.push(args);
+    return { data: { products: 1, units: 1 }, error: null };
+  } }));
+  const { receiveReplenishment } = load('src/app/(dashboard)/estoque/reposicao/receive-replenishment.ts');
+  const input = {
+    operationId: model, owner: org + ':' + model,
+    scope: { category: 'case', supplierId: '', withoutSupplier: false, search: '\u00a0A05\u00a0' },
+    items: [{ id: model, quantity: 1, stock: 5, minimum: 5, extra: 0, category: 'case', updated_at: null }]
+  };
+  assert.equal((await receiveReplenishment({ ...input, owner: 'outra' })).retry, true);
+  assert.equal(calls.length, 0);
+  assert.ok((await receiveReplenishment(input)).success);
+  assert.equal(calls[0][1].p_search, 'A05');
 });
