@@ -1,7 +1,7 @@
 "use client";
 
 import { Archive, Lock, Plus, Save, Search, Trash2 } from "lucide-react";
-import { useActionState, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useActionState, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   getProductCategoryBasePrice,
   productCategories,
@@ -54,17 +54,19 @@ function LockIndicator({ shown }: { shown?: boolean }) {
 
 function StockFields({
   template,
-  lockedFields
+  lockedFields,
+  values
 }: {
   template?: ProductModelTemplate;
   lockedFields?: ReadonlySet<ReusableField>;
+  values?: ProductActionState["values"];
 }) {
   const inputClass = "h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none focus:ring-2 focus:ring-focus";
   return <details className="rounded-md border border-line p-3 sm:col-span-2">
     <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-body">Estoque</summary>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
-      {!template && <label className="grid gap-2 text-sm text-body"><span>Estoque inicial (opcional)<LockIndicator shown={lockedFields?.has("initial_stock")} /></span><input name="initial_stock" type="number" step={1} min={0} max={2147483647} defaultValue="0" className={inputClass} /></label>}
-      <label className="grid gap-2 text-sm text-body"><span>Estoque mínimo<LockIndicator shown={lockedFields?.has("minimum_stock")} /></span><input name="minimum_stock" type="number" step={1} min={0} max={2147483647} defaultValue={template?.minimum_stock ?? 0} className={inputClass} /></label>
+      {!template && <label className="grid gap-2 text-sm text-body"><span>Estoque inicial (opcional)<LockIndicator shown={lockedFields?.has("initial_stock")} /></span><input name="initial_stock" type="number" step={1} min={0} max={2147483647} defaultValue={String(values?.initial_stock ?? 0)} className={inputClass} /></label>}
+      <label className="grid gap-2 text-sm text-body"><span>Estoque mínimo<LockIndicator shown={lockedFields?.has("minimum_stock")} /></span><input name="minimum_stock" type="number" step={1} min={0} max={2147483647} defaultValue={template?.minimum_stock ?? String(values?.minimum_stock ?? 0)} className={inputClass} /></label>
       <label className="grid gap-2 text-sm text-body">
         <span>Reposição extra<LockIndicator shown={lockedFields?.has("replenishment_extra")} /></span>
         <input
@@ -73,12 +75,12 @@ function StockFields({
           step={1}
           min={0}
           max={2147483647}
-          defaultValue={template?.replenishment_extra ?? 0}
+          defaultValue={template?.replenishment_extra ?? String(values?.replenishment_extra ?? 0)}
           className={inputClass}
         />
         <span className="text-xs text-muted">Quantidade adicional sugerida para compra quando o estoque atingir o mínimo.</span>
       </label>
-      <label className="grid gap-2 text-sm text-body"><span>Custo unitário (opcional)<LockIndicator shown={lockedFields?.has("unit_cost")} /></span><input name="unit_cost" inputMode="decimal" defaultValue={String(template?.unit_cost ?? "").replace(".", ",")} placeholder="4,00" className={inputClass} /></label>
+      <label className="grid gap-2 text-sm text-body"><span>Custo unitário (opcional)<LockIndicator shown={lockedFields?.has("unit_cost")} /></span><input name="unit_cost" inputMode="decimal" defaultValue={values ? String(values.unit_cost ?? "") : String(template?.unit_cost ?? "").replace(".", ",")} placeholder="4,00" className={inputClass} /></label>
       {template && <p className="text-sm text-muted sm:col-span-2">Saldo atual: {template.stock_quantity} un. Para mudar a quantidade, use <Link className="text-accent underline" href={`/estoque/${template.id}?tipo=adjustment`}>Ajustar estoque</Link>.</p>}
     </div>
   </details>;
@@ -147,17 +149,36 @@ function CategoryBasePriceText({ category }: { category: ProductCategory }) {
 
 const secondaryButtonClass = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-line-strong bg-surface px-4 text-sm font-semibold text-body hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50";
 
+const subscribeToHydration = () => () => {};
+const getClientHydration = () => true;
+const getServerHydration = () => false;
+
 function CreateTemplateForm() {
-  const [state, setState] = useState<ProductActionState>(initialState);
+  const isHydrated = useSyncExternalStore(subscribeToHydration, getClientHydration, getServerHydration);
+  const [nativeState, nativeAction, isNativePending] = useActionState(
+    createProductModelTemplateAction,
+    initialState
+  );
+  const [state, setState] = useState<ProductActionState | null>(null);
   const [isPending, setIsPending] = useState(false);
-  const [category, setCategory] = useState<ProductCategory>("screen_protector");
+  const [category, setCategory] = useState<ProductCategory>(() =>
+    productCategories.find((option) => option === nativeState.values?.category) ?? "screen_protector"
+  );
   const [lockedFields, setLockedFields] = useState<ReadonlySet<ReusableField>>(new Set());
-  const [fieldValues, setFieldValues] = useState(reusableDefaults);
+  const [fieldValues, setFieldValues] = useState<Record<ReusableField, string>>(() => ({
+    category,
+    default_price: String(nativeState.values?.default_price ?? reusableDefaults.default_price),
+    initial_stock: String(nativeState.values?.initial_stock ?? reusableDefaults.initial_stock),
+    minimum_stock: String(nativeState.values?.minimum_stock ?? reusableDefaults.minimum_stock),
+    replenishment_extra: String(nativeState.values?.replenishment_extra ?? reusableDefaults.replenishment_extra),
+    unit_cost: String(nativeState.values?.unit_cost ?? reusableDefaults.unit_cost)
+  }));
   const [nextRegistration, setNextRegistration] = useState(0);
   const submitting = useRef(false);
   const lockPanel = useRef<HTMLDetailsElement>(null);
   const lockSummary = useRef<HTMLElement>(null);
   const modelName = useRef<HTMLInputElement>(null);
+  const isSaving = isPending || isNativePending;
 
   useEffect(() => {
     if (nextRegistration > 0) modelName.current?.focus();
@@ -182,7 +203,7 @@ function CreateTemplateForm() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || isNativePending) return;
 
     const form = event.currentTarget;
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -208,11 +229,17 @@ function CreateTemplateForm() {
       if (continueRegistration) {
         for (const field of lockedFields) {
           nextValues[field] = String(data.get(field) ?? reusableDefaults[field]);
-          const input = form.elements.namedItem(field);
-          if (input instanceof HTMLInputElement) input.value = nextValues[field];
         }
         setNextRegistration((value) => value + 1);
       }
+
+      for (const field of reusableFieldNames) {
+        const input = form.elements.namedItem(field);
+        if (input instanceof HTMLInputElement) input.value = nextValues[field];
+      }
+      if (modelName.current) modelName.current.value = "";
+      const active = form.elements.namedItem("is_active");
+      if (active instanceof HTMLInputElement) active.checked = true;
 
       setCategory(nextValues.category as ProductCategory);
       setFieldValues(nextValues);
@@ -235,6 +262,7 @@ function CreateTemplateForm() {
 
         <details
           className="min-w-0 max-w-full"
+          hidden={!isHydrated}
           ref={lockPanel}
           onKeyDown={(event) => {
             if (event.key === "Escape" && lockPanel.current?.open) {
@@ -251,7 +279,7 @@ function CreateTemplateForm() {
             <p className="text-sm text-muted">
               Os campos selecionados manterão seus valores após salvar o produto com “Salvar e cadastrar próximo”.
             </p>
-            <fieldset disabled={isPending} className="min-w-0">
+            <fieldset disabled={isSaving} className="min-w-0">
               <legend className="sr-only">Campos a preservar</legend>
               {reusableFieldNames.map((field) => (
                 <label key={field} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-body">
@@ -284,7 +312,7 @@ function CreateTemplateForm() {
               {lockedFields.size} {lockedFields.size === 1 ? "campo travado" : "campos travados"}
             </p>
             <div className="flex flex-wrap gap-2">
-              <button className={secondaryButtonClass} type="button" disabled={isPending || lockedFields.size === 0} onClick={() => setLockedFields(new Set())}>
+              <button className={secondaryButtonClass} type="button" disabled={isSaving || lockedFields.size === 0} onClick={() => setLockedFields(new Set())}>
                 Destravar todos
               </button>
               <button className={secondaryButtonClass} type="button" onClick={closeLockPanel}>Concluir</button>
@@ -293,8 +321,8 @@ function CreateTemplateForm() {
         </details>
       </div>
 
-      <form onSubmit={submit} onChange={updatePreview} className="grid gap-4">
-        <fieldset disabled={isPending} className="grid min-w-0 gap-4 sm:grid-cols-2">
+      <form action={nativeAction} onSubmit={submit} onChange={updatePreview} className="grid gap-4">
+        <fieldset disabled={isSaving} className="grid min-w-0 gap-4 sm:grid-cols-2">
           <legend className="sr-only">Dados do novo produto</legend>
           <label className="grid min-w-0 gap-2 text-sm font-medium text-body">
             <span>Categoria<LockIndicator shown={lockedFields.has("category")} /></span>
@@ -307,6 +335,7 @@ function CreateTemplateForm() {
             <input
               className="h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
               inputMode="decimal"
+              defaultValue={String(nativeState.values?.default_price ?? "")}
               name="default_price"
               placeholder="25,00"
             />
@@ -317,6 +346,7 @@ function CreateTemplateForm() {
             <input
               className="h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
               maxLength={120}
+              defaultValue={String(nativeState.values?.model_name ?? "")}
               name="model_name"
               ref={modelName}
               required
@@ -326,31 +356,31 @@ function CreateTemplateForm() {
           <label className="flex min-h-11 items-center gap-3 text-sm font-medium text-body sm:col-span-2">
             <input
               className="size-4 rounded border-line-strong text-accent focus:ring-focus"
-              defaultChecked
+              defaultChecked={nativeState.values?.is_active !== false}
               name="is_active"
               type="checkbox"
             />
             Ativo
           </label>
 
-          <StockFields lockedFields={lockedFields} />
+          <StockFields lockedFields={lockedFields} values={nativeState.values} />
         </fieldset>
-        <StateMessage state={state} />
+        <StateMessage state={state ?? nativeState} />
         <div className="grid gap-2 sm:flex sm:flex-wrap">
-          <button className={secondaryButtonClass} disabled={isPending} type="submit" value="create">
+          <button className={secondaryButtonClass} disabled={isSaving} type="submit" value="create">
             <Plus className="size-4" aria-hidden="true" />
             Criar produto
           </button>
           <button
             className="inline-flex min-h-11 items-center justify-center rounded-md bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50"
-            disabled={isPending}
+            disabled={!isHydrated || isSaving}
             type="submit"
             value="next"
           >
             Salvar e cadastrar próximo
           </button>
         </div>
-        {isPending && <p className="text-sm text-muted" role="status">Criando produto…</p>}
+        {isSaving && <p className="text-sm text-muted" role="status">Criando produto…</p>}
       </form>
     </article>
   );

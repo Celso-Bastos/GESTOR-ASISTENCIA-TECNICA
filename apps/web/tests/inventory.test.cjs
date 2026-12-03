@@ -294,9 +294,11 @@ function registrationForm(save) {
     react: {
       ...React,
       useMemo: (compute) => compute(),
+      useActionState: (action, initial) => [initial, action, false],
+      useSyncExternalStore: (_, getSnapshot) => getSnapshot(),
       useState(initial) {
         const index = cursor++;
-        if (!(index in hooks)) hooks[index] = initial;
+        if (!(index in hooks)) hooks[index] = typeof initial === 'function' ? initial() : initial;
         return [hooks[index], (value) => {
           hooks[index] = typeof value === 'function' ? value(hooks[index]) : value;
         }];
@@ -484,6 +486,30 @@ test('criação comum mantém a categoria e edição mantém suas ações própr
   assert.match(html, /name="replenishment_extra"[^>]+value="7"/);
   assert.match(html, /Desativar/);
   assert.match(html, /Excluir/);
+});
+
+test('cadastro comum mantém POST progressivo e a sequência aguarda hidratação', () => {
+  const route = '/saidas/modelos';
+  const action = () => {};
+  // Em produção o Next.js fornece a referência codificada da Server Action.
+  action.bind = () => action;
+  action.$$FORM_ACTION = () => ({
+    name: '$ACTION_ID_create',
+    method: 'POST',
+    encType: 'multipart/form-data',
+    action: route
+  });
+  const load = loader({
+    ...boundaries({}),
+    './actions': { createProductModelTemplateAction: action }
+  });
+  const { ProductModelTemplateManager } = load('src/app/(dashboard)/saidas/product-model-template-manager.tsx');
+  const html = renderToStaticMarkup(React.createElement(ProductModelTemplateManager, { templates: [] }));
+  const form = html.match(/<form\b[^>]*>[\s\S]*?<\/form>/)?.[0];
+  assert.match(form, /action="\/saidas\/modelos"/);
+  assert.match(form, /method="POST"/i);
+  assert.match(form, /<button[^>]*type="submit" value="create"[^>]*>/);
+  assert.match(form, /<button[^>]*disabled=""[^>]*value="next"[^>]*>/);
 });
 
 test('Server Actions validam e persistem reposição extra no cadastro e na edição', async () => {
