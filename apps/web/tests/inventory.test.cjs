@@ -1051,3 +1051,110 @@ test('recebimento envia o termo com o mesmo trim do filtro e confere conta e org
   assert.ok((await receiveReplenishment(input)).success);
   assert.equal(calls[0][1].p_search, 'A05');
 });
+
+test('busca no recebimento filtra a exibição e mantém as quantidades e o envio do lote inteiro', async () => {
+  const calls = [];
+  const storage = new Map();
+  let writes = 0;
+  let focus = 0;
+  const harness = clientHarness({
+    'next/navigation': { useRouter: () => ({ refresh() {} }) },
+    './receive-replenishment': { receiveReplenishment: async (input) => {
+      calls.push(input);
+      return { success: 'Registrado' };
+    } }
+  }, {
+    window: { localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem(key, value) { writes++; storage.set(key, value); },
+      removeItem: key => storage.delete(key)
+    }, dispatchEvent() {} },
+    navigator: { locks: { request: (_, callback) => callback() } }
+  });
+  const { ReplenishmentReceipt } = harness.load('src/app/(dashboard)/estoque/reposicao/replenishment-receipt.tsx');
+  const second = '20000000-0000-4000-8000-000000000002';
+  const third = '20000000-0000-4000-8000-000000000003';
+  const rows = [
+    item({ model_name: 'Película A05', suggested: 8, category: 'screen_protector' }),
+    item({ id: second, model_name: 'Película A15', suggested: 6, category: 'screen_protector' }),
+    item({ id: third, model_name: 'iPhone 13', suggested: 5, category: 'screen_protector' })
+  ];
+  const scope = { category: 'screen_protector', supplierId: model, withoutSupplier: false, search: 'Película' };
+  const dialog = { showModal() {}, close() {} };
+  const searchField = tree => findElement(tree, node => node.type === 'input' && node.props.type === 'search');
+  const render = (products = rows) => harness.render(ReplenishmentReceipt,
+    { rows: products, totalRows: products.length, owner: org + ':' + model, scope, label: 'Película · Fornecedor' },
+    tree => {
+      findElement(tree, node => node.type === 'dialog').props.ref.current = dialog;
+      if (searchField(tree)) searchField(tree).props.ref.current = { focus() { focus++; } };
+    });
+  const button = (tree, label) => findElement(tree, node => node.type === 'button' && node.props.children === label);
+  const fields = (tree = render()) => {
+    const values = [];
+    findElement(tree, node => {
+      if (node.type === 'input' && node.props.type === 'number') values.push(node);
+      return false;
+    });
+    return values;
+  };
+  const search = value => searchField(render()).props.onChange({ target: { value } });
+  const setAmount = (field, value) => field.props.onChange({ target: { value } });
+  const summary = () => JSON.stringify(findElement(render(), node => node.props['aria-live'] === 'polite'));
+  const open = () => button(render(), 'Confirmar reposição').props.onClick();
+  open();
+  assert.equal(searchField(render()).props.placeholder, 'Pesquisar produto ou modelo...');
+  search('  pELICuLA   a0 ');
+  assert.equal(fields().length, 1);
+  setAmount(fields()[0], '0');
+  search('A15');
+  setAmount(fields()[0], '4');
+  search('pelicula');
+  assert.equal(fields().length, 3);
+  search('IPHONE');
+  assert.equal(fields()[0].props.value, '5');
+  assert.match(summary(), /Produtos previstos: ",3/);
+  assert.match(summary(), /A receber: ",2/);
+  assert.match(summary(), /Parciais: ",1/);
+  assert.match(summary(), /Unidades previstas: ",19/);
+  assert.match(summary(), /Recebidas: ",9/);
+  const count = findElement(render(), node => node.props.role === 'status' && node.props.id === searchField(render()).props['aria-describedby']);
+  assert.deepEqual(count.props.children, ['Exibindo ', 1, ' de ', 3, ' produtos']);
+
+  search('modelo fora do lote');
+  assert.equal(fields().length, 0);
+  assert.ok(findElement(render(), node => node.props.children === 'Nenhum produto encontrado nesta reposição.'));
+  button(render(), 'Limpar pesquisa').props.onClick();
+  assert.equal(focus, 1);
+  assert.deepEqual(fields(render(rows.toReversed())).map(field => field.props.value), ['0', '4', '5']);
+  button(render(), 'Cancelar').props.onClick();
+  assert.equal(writes, 0);
+  assert.equal(calls.length, 0);
+
+  open();
+  search('a05');
+  setAmount(fields()[0], '0');
+  search('iphone');
+  setAmount(fields()[0], '-1');
+  search('a15');
+  setAmount(fields()[0], '4');
+  assert.equal(button(render(), 'Confirmar recebimento — 4 unidades').props.disabled, true);
+  search('iphone');
+  setAmount(fields()[0], '5');
+  search('a15');
+  await button(render(), 'Confirmar recebimento — 9 unidades').props.onClick();
+  assert.equal(calls.length, 1);
+  assert.equal(writes, 1);
+  assert.deepEqual(calls[0].scope, scope);
+  assert.deepEqual(calls[0].items.map(({ id, quantity }) => [id, quantity]), [[second, 4], [third, 5]]);
+
+  const largeBatch = Array.from({ length: 100 }, (_, index) => item({
+    id: `30000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    model_name: `Modelo ${index}`, suggested: 1, category: 'screen_protector'
+  }));
+  button(render(largeBatch), 'Confirmar reposição').props.onClick();
+  assert.equal(fields(render(largeBatch)).length, 100);
+  search('modelo 99');
+  assert.equal(fields(render(largeBatch)).length, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(writes, 1);
+});
