@@ -4,8 +4,8 @@ import { useId, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { productCategoryLabels } from "@/lib/products/format";
 import type { getSupplierRestock } from "@/lib/inventory-suppliers/restock";
-import { REPLENISHMENT_BATCH_LIMIT } from "@/lib/products/replenishment-receipt";
-import { receiveReplenishment } from "./receive-replenishment";
+import { getReceiptLimit, getReceiptQuantity, REPLENISHMENT_BATCH_LIMIT } from "@/lib/products/replenishment-receipt";
+import { checkReplenishmentReceipt, getReplenishmentReceiptNames, receiveReplenishment } from "./receive-replenishment";
 
 type Row = Pick<ReturnType<typeof getSupplierRestock>[number],
   "id" | "model_name" | "category" | "stock_quantity" | "minimum_stock" | "replenishment_extra" | "suggested" | "updated_at">;
@@ -14,6 +14,7 @@ type Request = { operationId: string; owner: string; scope: Scope; items: {
   id: string; quantity: number; stock: number; minimum: number; extra: number;
   category: Row["category"]; updated_at: string | null;
 }[] };
+type StoredReceipt = Request & { names?: Record<string, string> };
 const secondary = "min-h-11 rounded-md border border-line-strong bg-surface px-4 text-sm font-semibold text-body focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50";
 const primary = "min-h-11 rounded-md bg-teal-700 px-4 text-sm font-semibold text-white focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50";
 
@@ -37,51 +38,92 @@ export function ReplenishmentReceipt({ rows, totalRows, scope, label, owner }: {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const busy = useRef(false);
-  const request = useRef<Request | null>(null);
+  const request = useRef<StoredReceipt | null>(null);
   const title = useId();
-  const [draft, setDraft] = useState<{ row: Row; selected: boolean; amount: string }[]>([]);
+  const description = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [draft, setDraft] = useState<{ row: Row; amount: string }[]>([]);
   const [pending, setPending] = useState(false);
   const [retry, setRetry] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState("");
   const [storageError, setStorageError] = useState("");
-  const [recovered, setRecovered] = useState<Request | null>(null);
+  const [recovered, setRecovered] = useState<StoredReceipt | null>(null);
+  const [recoveredNames, setRecoveredNames] = useState<Record<string, string>>({});
+  const [loadingNames, setLoadingNames] = useState(false);
   const [success, setSuccess] = useState("");
-  const selected = draft.filter((item) => item.selected);
-  const units = selected.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-  const resolved = selected.filter(({ row, amount }) => row.stock_quantity + Number(amount) > row.minimum_stock).length;
-  const valid = selected.length > 0 && selected.every(({ row, amount }) => {
-    const n = Number(amount);
-    return Number.isInteger(n) && n > 0 && n <= 2147483647 && row.stock_quantity + n <= 2147483647;
+  const review = draft.map(({ row, amount }) => {
+    const limit = getReceiptLimit(row.suggested, row.stock_quantity);
+    return { row, amount, limit, quantity: getReceiptQuantity(amount, limit) };
   });
+  const received = review.flatMap(({ row, quantity }) => quantity !== null && quantity > 0 ? [{ row, quantity }] : []);
+  const units = received.reduce((sum, item) => sum + item.quantity, 0);
+  const expectedUnits = review.reduce((sum, item) => sum + item.row.suggested, 0);
+  const full = received.filter(({ row, quantity }) => quantity === row.suggested).length;
+  const absent = review.filter(({ quantity }) => quantity === 0).length;
+  const hasInvalidQuantity = review.some(({ quantity }) => quantity === null);
+  const valid = units > 0 && !hasInvalidQuantity;
+  const categories = new Set(draft.map(({ row }) => row.category)).size;
+
+  function updateAmount(id: string, amount: string) {
+    setDraft(items => items.map(item => item.row.id === id ? { ...item, amount } : item));
+  }
+
+  function showReview() {
+    dialog.current?.showModal();
+    heading.current?.focus();
+  }
+
+  const missingNames = recovered?.items.some(({ id }) => !recoveredNames[id]) ?? false;
+
+  async function loadNames(receipt: StoredReceipt, names: Record<string, string>) {
+    const missing = receipt.items.filter(({ id }) => !names[id]).map(({ id }) => id);
+    if (!missing.length) return;
+
+    setLoadingNames(true);
+    try {
+      const result = await getReplenishmentReceiptNames(owner, missing);
+      if (request.current === receipt) setRecoveredNames({ ...names, ...result });
+    } catch {
+      // Keep re-send blocked until every item can be identified.
+    } finally {
+      if (request.current === receipt) setLoadingNames(false);
+    }
+  }
 
   function open() {
     request.current = null;
     setStorageError("");
     setRecovered(null);
+    setRecoveredNames({});
+    setLoadingNames(false);
     if (saved) {
       try {
-        const recovered = JSON.parse(saved) as Request;
+        const recovered = JSON.parse(saved) as StoredReceipt;
         if (recovered.owner !== owner || !recovered.operationId || !Array.isArray(recovered.items)) throw new Error();
         request.current = recovered;
         setRecovered(recovered);
+        const names = Object.fromEntries(rows.map(row => [row.id, row.model_name]));
+        Object.assign(names, recovered.names);
+        setRecoveredNames(names);
+        void loadNames(recovered, names);
       } catch {
         setStorageError("Não foi possível recuperar os dados do lote anterior.");
         return;
       }
       setDraft([]);
-      setError("Há um lote sem resposta confirmada. Reenvie a seleção original para verificar o resultado.");
+      setError("Há um lote sem resposta confirmada. Confira os produtos antes de reenviar.");
       setConflict(false);
       setRetry(true);
-      dialog.current?.showModal();
+      showReview();
       return;
     }
-    setDraft(rows.map((row) => ({ row, selected: true, amount: String(row.suggested) })));
+    setDraft(rows.map((row) => ({ row, amount: String(row.suggested) })));
     setError("");
     setSuccess("");
     setConflict(false);
     setRetry(false);
-    dialog.current?.showModal();
+    showReview();
   }
 
   function close() {
@@ -90,12 +132,14 @@ export function ReplenishmentReceipt({ rows, totalRows, scope, label, owner }: {
     if (conflict) router.refresh();
   }
 
-  async function confirm() {
-    if (busy.current || conflict || (!retry && !valid)) return;
+  async function confirm(readOnly = false) {
+    if (busy.current || conflict) return;
+    if (readOnly ? !recovered : loadingNames || missingNames || (!retry && !valid)) return;
     request.current ??= {
       operationId: crypto.randomUUID(), owner, scope,
-      items: selected.map(({ row, amount }) => ({
-        id: row.id, category: row.category, quantity: Number(amount),
+      names: Object.fromEntries(received.map(({ row }) => [row.id, row.model_name])),
+      items: received.map(({ row, quantity }) => ({
+        id: row.id, category: row.category, quantity,
         stock: row.stock_quantity, minimum: row.minimum_stock,
         extra: row.replenishment_extra, updated_at: row.updated_at ?? null
       }))
@@ -105,28 +149,34 @@ export function ReplenishmentReceipt({ rows, totalRows, scope, label, owner }: {
     setPending(true);
     setError("");
     try {
-      let reserved: boolean;
-      try {
-        reserved = await navigator.locks.request(key, () => {
-          const stored = window.localStorage.getItem(key);
-          if (stored && stored !== payload) return false;
-          window.localStorage.setItem(key, payload);
-          return true;
+      if (!readOnly) {
+        let reserved: boolean;
+        try {
+          reserved = await navigator.locks.request(key, () => {
+            const stored = window.localStorage.getItem(key);
+            if (stored && stored !== payload) return false;
+            window.localStorage.setItem(key, payload);
+            return true;
+          });
+        } catch {
+          if (!retry) request.current = null;
+          setError("O navegador não conseguiu guardar o lote para reenvio seguro. Use um navegador atualizado com armazenamento habilitado.");
+          return;
+        }
+        if (!reserved) {
+          if (!retry) request.current = null;
+          setError("Já existe outro lote pendente. Feche o painel e retome a confirmação anterior.");
+          return;
+        }
+        window.dispatchEvent(new Event(storageEvent));
+      }
+      const { operationId, owner, scope, items } = request.current;
+      const send = readOnly ? checkReplenishmentReceipt : receiveReplenishment;
+      const result = await send({ operationId, owner, scope, items });
+      if (result.success || (!readOnly && !result.retry)) {
+        await navigator.locks.request(key, () => {
+          if (window.localStorage.getItem(key) === payload) window.localStorage.removeItem(key);
         });
-      } catch {
-        if (!retry) request.current = null;
-        setError("O navegador não conseguiu guardar o lote para reenvio seguro. Use um navegador atualizado com armazenamento habilitado.");
-        return;
-      }
-      if (!reserved) {
-        if (!retry) request.current = null;
-        setError("Já existe outro lote pendente. Feche o painel e retome a confirmação anterior.");
-        return;
-      }
-      window.dispatchEvent(new Event(storageEvent));
-      const result = await receiveReplenishment(request.current);
-      if (!result.retry && window.localStorage.getItem(key) === payload) {
-        window.localStorage.removeItem(key);
         window.dispatchEvent(new Event(storageEvent));
       }
       if (result.success) {
@@ -138,11 +188,11 @@ export function ReplenishmentReceipt({ rows, totalRows, scope, label, owner }: {
       } else {
         setError(result.error ?? "Não foi possível confirmar o recebimento.");
         setConflict(Boolean(result.conflict));
-        setRetry(Boolean(result.retry));
-        if (!result.retry) request.current = null;
+        setRetry(readOnly || Boolean(result.retry));
+        if (!readOnly && !result.retry) request.current = null;
       }
     } catch {
-      setError("Resultado não confirmado. Reenvie o mesmo lote para verificar sem duplicar entradas.");
+      setError("Resultado não confirmado. Consulte o registro ou retome o mesmo lote.");
       setRetry(true);
     } finally {
       busy.current = false;
@@ -152,47 +202,73 @@ export function ReplenishmentReceipt({ rows, totalRows, scope, label, owner }: {
 
   const oversized = totalRows > REPLENISHMENT_BATCH_LIMIT;
   return <section className="grid gap-2">
-    <button type="button" className={primary + " w-fit"} disabled={!saved && (!rows.length || oversized)} onClick={open}>
-      {saved ? "Retomar recebimento pendente" : "Confirmar reposição recebida"}
+    <button type="button" aria-haspopup="dialog" className={primary + " w-fit"} disabled={!saved && (!rows.length || oversized)} onClick={open}>
+      {saved ? "Retomar recebimento pendente" : "Confirmar reposição"}
     </button>
     {storageError && <p role="alert" className="text-sm text-danger">{storageError}</p>}
     {oversized && <p className="text-sm text-muted">{totalRows} produtos neste filtro. Refine para até {REPLENISHMENT_BATCH_LIMIT} antes de confirmar.</p>}
     {success && <p role="status" className="text-sm text-success">{success}</p>}
-    <dialog ref={dialog} aria-labelledby={title} onCancel={(event) => { event.preventDefault(); close(); }}
-      className="fixed inset-0 m-auto max-h-dvh w-full max-w-3xl overflow-hidden rounded-md border border-line bg-surface text-foreground backdrop:bg-black/50">
-      <div className="grid max-h-dvh grid-rows-[auto_minmax(0,1fr)_auto]">
-        <header className="grid gap-2 border-b border-line p-4">
-          <h2 id={title} className="text-xl font-semibold">Revisar reposição recebida</h2>
-          <p className="break-words text-sm text-muted">{recovered ? "Seleção original do lote pendente" : `${label} · ${draft.length} produtos disponíveis`}</p>
-          <p className="text-sm text-body">Confirme somente os produtos que chegaram fisicamente à loja. A confirmação registra entradas reais no estoque.</p>
+    <dialog ref={dialog} aria-labelledby={title} aria-describedby={description} onCancel={(event) => { event.preventDefault(); close(); }}
+      className="fixed inset-0 m-auto max-h-[95dvh] w-[calc(100%-1rem)] max-w-3xl overflow-hidden rounded-md border border-line bg-surface text-foreground backdrop:bg-black/50">
+      <div className="grid max-h-[95dvh] grid-rows-[auto_minmax(0,1fr)_auto]">
+        <header className="grid gap-1 border-b border-line px-3 py-2 sm:p-4">
+          <h2 id={title} ref={heading} tabIndex={-1} className="text-lg font-semibold">Conferir reposição recebida</h2>
+          <p className="text-sm text-muted [overflow-wrap:anywhere]">{recovered ? "Seleção original do lote pendente" : `${label} · ${draft.length} produtos · ${categories} categorias`}</p>
+          <p id={description} className="text-sm text-body">{recovered
+            ? "Confira o lote original antes de reenviá-lo."
+            : "Confira os produtos recebidos. Informe 0 para os que não chegaram ou ajuste a quantidade quando o recebimento for parcial."}</p>
+          {!recovered && <p className="text-sm text-muted">Os valores iniciais presumem recebimento integral. Registre excedentes pela entrada normal de estoque.</p>}
         </header>
-        <fieldset disabled={pending || retry || conflict} className="grid min-w-0 gap-2 overflow-y-auto p-4">
+        <fieldset disabled={pending || retry || conflict} className="grid min-w-0 content-start gap-2 overflow-y-auto p-3 sm:p-4">
           <legend className="sr-only">Produtos e quantidades recebidas</legend>
-          {draft.map(({ row, selected: checked, amount }, index) => {
-            const after = row.stock_quantity + Number(amount);
-            return <div key={row.id} className="grid min-w-0 gap-2 rounded-md border border-line p-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-              <label className="grid min-h-11 grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
-                <input type="checkbox" className="mt-1 size-5" checked={checked}
-                  onChange={(event) => setDraft(draft.map((item, i) => i === index ? { ...item, selected: event.target.checked } : item))} />
-                <span className="min-w-0 break-words"><strong>{row.model_name}</strong><span className="block text-sm text-muted">{productCategoryLabels[row.category]} · Saldo {row.stock_quantity} · Mínimo {row.minimum_stock} · Extra {row.replenishment_extra} · Sugestão {row.suggested}</span></span>
-              </label>
-              <label className="grid gap-1 text-sm">Recebido<span className="sr-only"> — {row.model_name}</span>
-                <input type="number" min={1} max={2147483647} step={1} value={amount} disabled={!checked} aria-invalid={checked && !(Number.isInteger(Number(amount)) && Number(amount) > 0 && Number(amount) <= 2147483647 && after <= 2147483647)}
+          {loadingNames && <p role="status" className="text-sm">Carregando nomes dos produtos…</p>}
+          {recovered?.items.map(({ id, category, quantity }) => <p key={id} className="text-sm [overflow-wrap:anywhere]">
+            {recoveredNames[id] ?? id} · {productCategoryLabels[category]} · {quantity} un.
+          </p>)}
+          {review.map(({ row, amount, quantity, limit }) => {
+            const fieldId = `${title}-quantity-${row.id}`;
+            const errorId = `${fieldId}-error`;
+            return <div key={row.id} className="grid min-w-0 gap-2 rounded-md border border-line p-3 sm:grid-cols-[minmax(0,1fr)_13rem]">
+              <div className="min-w-0 [overflow-wrap:anywhere]">
+                <strong>{row.model_name}</strong>
+                <p className="text-sm text-muted">{productCategoryLabels[row.category]} · Saldo {row.stock_quantity} · Mínimo {row.minimum_stock}</p>
+                <p className="text-sm">Previsto: {row.suggested} un.</p>
+              </div>
+              <div className="grid min-w-0 gap-1">
+                <label htmlFor={fieldId} className="text-sm">Recebido<span className="sr-only"> — {row.model_name}</span></label>
+                <input id={fieldId} type="number" inputMode="numeric" min={0} max={limit} step={1} value={amount}
+                  aria-invalid={quantity === null} aria-describedby={quantity === null ? errorId : undefined}
                   className="min-h-11 w-full min-w-0 rounded border border-line-strong bg-surface px-2 focus-visible:ring-2 focus-visible:ring-focus"
-                  onChange={(event) => setDraft(draft.map((item, i) => i === index ? { ...item, amount: event.target.value } : item))} />
-              </label>
-              {checked && <p className="text-sm sm:col-span-2">Saldo previsto: {after} un.{after <= row.minimum_stock && " · Continua na reposição"}</p>}
+                  onChange={(event) => updateAmount(row.id, event.target.value)} />
+                {quantity === null && <p id={errorId} className="text-sm text-danger">Informe um inteiro de 0 a {limit}.</p>}
+                <div className="flex flex-wrap gap-x-3 text-sm">
+                  <button type="button" className="min-h-11 text-accent underline" onClick={() => updateAmount(row.id, "0")}>Não chegou<span className="sr-only"> — {row.model_name}</span></button>
+                  <button type="button" className="min-h-11 text-accent underline disabled:opacity-50" disabled={row.suggested > limit} onClick={() => updateAmount(row.id, String(row.suggested))}>Restaurar previsto<span className="sr-only"> — {row.model_name}</span></button>
+                </div>
+              </div>
             </div>;
           })}
         </fieldset>
-        <footer className="grid gap-2 border-t border-line p-4">
-          <p aria-live="polite" className="text-sm">{recovered ? `${recovered.items.length} produtos · ${recovered.items.reduce((sum, item) => sum + item.quantity, 0)} unidades` : `${selected.length} selecionados · ${units} unidades · ${resolved} acima do mínimo · ${selected.length - resolved} ainda na reposição`}</p>
-          {!valid && selected.length > 0 && <p className="text-sm text-danger">Informe quantidades inteiras positivas dentro do limite de estoque.</p>}
+        <footer className="grid max-h-[42dvh] gap-2 overflow-y-auto border-t border-line p-3 sm:p-4">
+          <div aria-live="polite" className="text-sm">
+            <h3 className="font-semibold">Resumo do recebimento</h3>
+            {recovered ? <p>{recovered.items.length} produtos · {recovered.items.reduce((sum, item) => sum + item.quantity, 0)} unidades</p> : <>
+              <p>Produtos previstos: {draft.length} · Integrais: {full} · Parciais: {received.length - full} · Não recebidos: {absent}</p>
+              <p>Unidades previstas: {expectedUnits} · Recebidas: {hasInvalidQuantity ? "—" : units} · Não recebidas: {hasInvalidQuantity ? "—" : expectedUnits - units}</p>
+            </>}
+          </div>
+          {recovered && missingNames && !loadingNames && <>
+            <p role="status" className="text-sm text-danger">Identifique todos os produtos antes de reenviar. Você pode consultar se o lote já foi registrado.</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={secondary} disabled={pending} onClick={() => loadNames(recovered, recoveredNames)}>Tentar carregar nomes</button>
+              <button type="button" className={secondary} disabled={pending} onClick={() => confirm(true)}>Consultar registro do lote</button>
+            </div>
+          </>}
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={secondary} disabled={pending} onClick={close}>{conflict ? "Atualizar lista" : retry ? "Fechar" : "Cancelar"}</button>
-            <button type="button" className={primary} disabled={pending || conflict || (!retry && !valid)} onClick={confirm}>
-              {pending ? "Registrando…" : retry ? "Reenviar o mesmo lote" : "Confirmar recebimento"}
+            <button type="button" className={primary} disabled={pending || conflict || loadingNames || missingNames || (!retry && !valid)} onClick={() => confirm()}>
+              {pending ? "Aguarde…" : retry ? "Reenviar o mesmo lote" : `Confirmar recebimento — ${units} ${units === 1 ? "unidade" : "unidades"}`}
             </button>
           </div>
         </footer>

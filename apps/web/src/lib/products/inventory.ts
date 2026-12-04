@@ -1,3 +1,4 @@
+import { getSuggestedReplenishment } from "./replenishment-receipt";
 import { productCategoryLabels, type ProductCategory } from "./format";
 
 export type InventoryItem = {
@@ -48,10 +49,7 @@ export function getInventorySummary(items: InventoryItem[]) {
 export function getStockRestock(items: InventoryItem[]) {
   return items.flatMap(item => {
     if (!needsRestock(item)) return [];
-    const extra = item.replenishment_extra ?? 0;
-    const suggested = extra > 0
-      ? item.minimum_stock + extra
-      : Math.max(1, item.minimum_stock - item.stock_quantity);
+    const suggested = getSuggestedReplenishment(item.stock_quantity, item.minimum_stock, item.replenishment_extra ?? 0);
     return [{ ...item, suggested }];
   })
     .sort((a, b) => a.category.localeCompare(b.category) || a.model_name.localeCompare(b.model_name, "pt-BR"));

@@ -94,7 +94,7 @@ test('0019: fornecedores N:N, preferencial único, RLS, roles e isolamento no Po
    }
   });
 
-  await t.test('0022 registra lote atômico e idempotente, respeitando categoria, fornecedor e organização', async () => {
+  await t.test('0022 e 0023 validam recebimento parcial, atomicidade, idempotência e escopo', async () => {
    await db.exec("reset role; create role service_role nologin; alter table auth.users add column email text, add column raw_app_meta_data jsonb");
    for(const name of ['0012_account_requests.sql','0013_account_request_password_signup.sql','0021_add_product_replenishment_extra.sql','0022_receive_inventory_replenishment.sql']) await db.exec(sql(name));
    const newProduct = async (name, category='case') => (await q(
@@ -110,6 +110,9 @@ test('0019: fornecedores N:N, preferencial único, RLS, roles e isolamento no Po
      [id,quantity])).rows[0];
    const receive=(key,items,{category=null,supplier=null,without=false,search='',organization=org}={}) =>
      q('select receive_inventory_replenishment($1,$2,$3,$4,$5,$6,$7) as result',
+       [organization,key,category,supplier,without,search,JSON.stringify(items)]);
+   const readReceipt=(key,items,{organization=org,category=null,supplier=null,without=false,search=''}={}) =>
+     q('select get_inventory_replenishment_receipt($1,$2,$3,$4,$5,$6,$7) as result',
        [organization,key,category,supplier,without,search,JSON.stringify(items)]);
    const balance=async id => (await q('select stock_quantity from product_model_templates where id=$1',[id])).rows[0].stock_quantity;
    await login(employee);
@@ -145,6 +148,62 @@ test('0019: fornecedores N:N, preferencial único, RLS, roles e isolamento no Po
     assert.ok(!held.rows.some(x=>x.locktype==='relation'&&x.mode==='ShareLock'));
    } finally { await db.exec('rollback'); }
    await assert.rejects(receive(randomUUID(),items,{organization:other}),/não autorizado/);
+   // An oversized receipt created under 0022 must still replay after 0023.
+   const legacyKey = randomUUID();
+   const legacy = { ...await snapshot(second, 3), quantity: '3' };
+   await receive(legacyKey, [legacy], {supplier:b});
+   await db.exec('reset role');
+   await db.exec(sql('0023_limit_replenishment_receipt_to_suggestion.sql'));
+   const partial = await newProduct('Parcial');
+   const absent = await newProduct('Ausente');
+   const full = await newProduct('Integral');
+   await q('update product_model_templates set minimum_stock=5,replenishment_extra=3 where id=$1',[partial]);
+   await login(employee);
+   assert.deepEqual((await receive(legacyKey, [legacy], {supplier:b})).rows[0].result,{products:1,units:3});
+   await assert.rejects(receive(legacyKey, [{...legacy,quantity:3}], {supplier:b}), /já utilizado/);
+   assert.equal(await balance(second),3);
+   const partialItem = await snapshot(partial, 5);
+   const fullItem = await snapshot(full, 1);
+   const absentItem = await snapshot(absent, 0);
+   assert.equal(await balance(partial),0);
+   for (const quantity of [0, -1, 1.5, '1', 2147483648, 9]) {
+     await assert.rejects(receive(randomUUID(), [fullItem,{...partialItem,quantity}]));
+     assert.equal(await balance(full),0);
+     assert.equal(await balance(partial),0);
+   }
+   // Force a failure on the later locked item after the earlier insert has run.
+   const sorted = [fullItem, partialItem].sort((x,y)=>x.id.localeCompare(y.id));
+   await db.exec('reset role');
+   await db.exec(`create function test_fail_receipt() returns trigger language plpgsql as $$
+     begin
+       if new.product_model_template_id = '${sorted[1].id}'::uuid then
+         raise exception 'falha intermediária de teste';
+       end if;
+       return new;
+     end;
+   $$;
+   create trigger test_fail_receipt before insert on inventory_movements for each row execute function test_fail_receipt()`);
+   await login(employee);
+   await assert.rejects(receive(randomUUID(), sorted), /falha intermediária de teste/);
+   assert.deepEqual(await Promise.all([balance(full),balance(partial)]),[0,0]);
+   assert.equal((await q('select count(*)::int as count from inventory_movements where product_model_template_id in ($1,$2)',[full,partial])).rows[0].count,0);
+   await db.exec('reset role; drop trigger test_fail_receipt on inventory_movements; drop function test_fail_receipt()');
+   await login(employee);
+   const partialKey = randomUUID();
+   assert.equal((await readReceipt(partialKey, sorted)).rows[0].result,null);
+   assert.deepEqual(await Promise.all([balance(full),balance(partial)]),[0,0]);
+
+   assert.deepEqual((await receive(partialKey, sorted)).rows[0].result,{products:2,units:6});
+   assert.deepEqual((await receive(partialKey, sorted)).rows[0].result,{products:2,units:6});
+   assert.deepEqual((await readReceipt(partialKey, sorted)).rows[0].result,{products:2,units:6});
+   assert.equal((await readReceipt(partialKey, sorted,{search:'outro'})).rows[0].result,null);
+   await assert.rejects(readReceipt(partialKey, sorted,{organization:other}), /não autorizada/);
+   await assert.rejects(receive(partialKey, [{...partialItem,quantity:4},fullItem]), /já utilizado/);
+   await assert.rejects(receive(randomUUID(), [partialItem]), /escopo mudou/);
+   assert.deepEqual(await Promise.all([balance(partial),balance(full),balance(absent)]),[5,1,0]);
+   assert.deepEqual((await q('select quantity,quantity_before,quantity_after,created_by,notes from inventory_movements where product_model_template_id=$1',[partial])).rows,
+     [{quantity:5,quantity_before:0,quantity_after:5,created_by:employee,notes:'Lote: '+partialKey}]);
+   assert.equal((await q('select count(*)::int as count from inventory_movements where product_model_template_id=$1',[absentItem.id])).rows[0].count,0);
    await login(nomember);
    await assert.rejects(receive(randomUUID(),items),/não autorizado/);
    await login(null,'anon');

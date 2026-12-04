@@ -884,6 +884,8 @@ test('seleção do cadastro preserva o formulário da saída e cancelar só fech
 test('recebimento revisa quantidades e seleção e reenvia somente a mesma operação', async () => {
   const calls = [];
   let refreshes = 0;
+  const lookups = [];
+  const checks = [];
   const stored = new Map();
   const owner = org + ':' + model;
   const browser = {
@@ -896,7 +898,17 @@ test('recebimento revisa quantidades e seleção e reenvia somente a mesma opera
   };
   const makeHarness = () => clientHarness({
     'next/navigation': { useRouter: () => ({ refresh: () => { refreshes++; } }) },
-    './receive-replenishment': { receiveReplenishment: async (input) => {
+    './receive-replenishment': {
+      getReplenishmentReceiptNames: async (lookupOwner, ids) => {
+        lookups.push([lookupOwner, ids]);
+        return lookups.length < 4 ? {} : { [model]: 'Modelo recuperado' };
+      },
+      checkReplenishmentReceipt: async input => {
+        checks.push(input);
+        if (typeof input.scope.search !== "string") return { error: "Dados do lote inválidos" };
+        return { retry: true, error: "Lote ainda sem registro" };
+      },
+      receiveReplenishment: async (input) => {
       calls.push(input);
       return calls.length === 1 ? { retry: true, error: 'Resultado não confirmado' } : { success: 'Registrado' };
     } }
@@ -913,22 +925,61 @@ test('recebimento revisa quantidades e seleção e reenvia somente a mesma opera
     { rows: products, totalRows: products.length, owner, scope, label: 'Case · Sem fornecedor' },
     (tree) => { findElement(tree, (node) => node.type === 'dialog').props.ref.current = dialog; });
   const button = (tree, text) => findElement(tree, (node) => node.type === 'button' && node.props.children === text);
-  assert.equal(button(render([]), 'Confirmar reposição recebida').props.disabled, true);
-  button(render(), 'Confirmar reposição recebida').props.onClick();
+  assert.equal(button(render([]), 'Confirmar reposição').props.disabled, true);
+  button(render(), 'Confirmar reposição').props.onClick();
   assert.equal(dialog.open, true);
   assert.equal(calls.length, 0);
   button(render(), 'Cancelar').props.onClick();
   assert.equal(dialog.open, false);
   assert.equal(calls.length, 0);
-  button(render(), 'Confirmar reposição recebida').props.onClick();
-  findElement(render(), (node) => node.type === 'input' && node.props.type === 'number').props.onChange({ target: { value: '1' } });
-  const checkboxes = [];
-  findElement(render(), (node) => {
-    if (node.type === 'input' && node.props.type === 'checkbox') checkboxes.push(node);
-    return false;
-  });
-  checkboxes[1].props.onChange({ target: { checked: false } });
-  await button(render(), 'Confirmar recebimento').props.onClick();
+  button(render(), 'Confirmar reposição').props.onClick();
+  const inputs = () => {
+    const fields = [];
+    findElement(render(), (node) => {
+      if (node.type === 'input' && node.props.type === 'number') fields.push(node);
+      return false;
+    });
+    return fields;
+  };
+  const setAmount = (index, value) => inputs()[index].props.onChange({ target: { value } });
+  const confirmButton = () => findElement(render(), (node) =>
+    node.type === 'button' && typeof node.props.children === 'string' && node.props.children.startsWith('Confirmar recebimento'));
+  const rowAction = (label, index) => {
+    const buttons = [];
+    findElement(render(), (node) => {
+      if (node.type === 'button' && Array.isArray(node.props.children) && node.props.children[0] === label) buttons.push(node);
+      return false;
+    });
+    buttons[index].props.onClick();
+  };
+  assert.deepEqual(inputs().map(field => field.props.value), ['2', '2']);
+  for (const invalid of ['-1', '1.5', '3', '', '2147483648']) {
+    setAmount(0, invalid);
+    assert.equal(inputs()[0].props['aria-invalid'], true);
+    assert.equal(confirmButton().props.disabled, true);
+  }
+  rowAction('Não chegou', 0);
+  rowAction('Não chegou', 1);
+  assert.equal(confirmButton().props.disabled, true);
+  rowAction('Restaurar previsto', 0);
+  assert.equal(inputs()[0].props.value, '2');
+  setAmount(0, '1');
+  const cancelEvent = findElement(render(), node => node.type === 'dialog').props.onCancel;
+  cancelEvent({ preventDefault() {} });
+  assert.equal(dialog.open, false);
+  assert.equal(calls.length, 0);
+  button(render(), 'Confirmar reposição').props.onClick();
+  setAmount(0, '1');
+  rowAction('Não chegou', 1);
+  assert.equal(confirmButton().props.children, 'Confirmar recebimento — 1 unidade');
+  const summary = findElement(render(), node => node.props['aria-live'] === 'polite');
+  const content = JSON.stringify(summary);
+  assert.match(content, /Integrais: ",0/);
+  assert.match(content, /Parciais: ",1/);
+  assert.match(content, /Não recebidos: ",1/);
+  const click = confirmButton().props.onClick;
+  await Promise.all([click(), click()]);
+  assert.equal(calls.length, 1);
   assert.equal(calls[0].items.length, 1);
   assert.equal(calls[0].items[0].quantity, 1);
   assert.deepEqual(calls[0].scope, scope);
@@ -936,6 +987,45 @@ test('recebimento revisa quantidades e seleção e reenvia somente a mesma opera
   harness = makeHarness();
   ({ ReplenishmentReceipt } = harness.load(receiptPath));
   button(render([]), 'Retomar recebimento pendente').props.onClick();
+  const labels = () => {
+    const fieldset = findElement(render([]), node => node.type === 'fieldset');
+    return JSON.stringify(fieldset);
+  };
+  assert.match(labels(), /A05/);
+  assert.equal(lookups.length, 0);
+  assert.equal('names' in calls[0], false);
+  button(render([]), 'Fechar').props.onClick();
+
+  // A pending operation saved by 0022 has no display names.
+  const [storedKey, storedValue] = [...stored][0];
+  const legacy = JSON.parse(storedValue);
+  delete legacy.names;
+  stored.set(storedKey, JSON.stringify(legacy));
+  button(render([]), 'Retomar recebimento pendente').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(lookups, [[owner, [model]]]);
+  const blocked = button(render([]), "Reenviar o mesmo lote");
+  assert.equal(blocked.props.disabled, true);
+  await blocked.props.onClick();
+  await button(render([]), "Consultar registro do lote").props.onClick();
+  assert.deepEqual(checks, [calls[0]]);
+  assert.equal(calls.length, 1);
+  assert.equal(stored.size, 1);
+  button(render([]), 'Fechar').props.onClick();
+  stored.set(storedKey, JSON.stringify({ ...legacy, scope: { ...legacy.scope, search: null } }));
+  button(render([]), 'Retomar recebimento pendente').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  await button(render([]), 'Consultar registro do lote').props.onClick();
+  assert.equal(stored.size, 1);
+  assert.equal(button(render([]), 'Reenviar o mesmo lote').props.disabled, true);
+  assert.equal(calls.length, 1);
+  button(render([]), 'Fechar').props.onClick();
+
+  stored.set(storedKey, JSON.stringify(legacy));
+  button(render([]), 'Retomar recebimento pendente').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  await button(render([]), "Tentar carregar nomes").props.onClick();
+  assert.match(labels(), /Modelo recuperado/);
   await button(render([]), 'Reenviar o mesmo lote').props.onClick();
   assert.equal(stored.size, 0);
   assert.deepEqual(calls[0], calls[1]);
