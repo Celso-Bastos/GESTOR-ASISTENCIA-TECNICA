@@ -19,6 +19,9 @@ import {
 } from "../maintenance-relations";
 import { MaintenanceStatusBadge } from "../maintenance-status-badge";
 import { MaintenanceStatusControls } from "../maintenance-status-controls";
+import { DevicePhotoDialog } from "../device-photo-dialog";
+import { DevicePhotoHistory } from "../device-photo-history";
+import { maintenancePhotoStage } from "@/lib/maintenance/device-photos";
 import { MaintenanceTimeline } from "../maintenance-timeline";
 import { getActiveCustomMessageTemplatesForMaintenance } from "@/lib/messages/maintenance-queries";
 import { CustomWhatsAppMessageForm } from "../../mensagens/custom-whatsapp-message-form";
@@ -29,7 +32,7 @@ type ManutencaoDetalhePageProps = {
   params: Promise<{
     id: string;
   }>;
-  searchParams?: Promise<{ historico?: string | string[] }>;
+  searchParams?: Promise<{ historico?: string | string[]; fotos?: string; fotosHistorico?: string }>;
 };
 
 function formatDate(value: string | null) {
@@ -156,7 +159,9 @@ export default async function ManutencaoDetalhePage({
   searchParams
 }: ManutencaoDetalhePageProps) {
   const { id } = await params;
-  const historyPage = parseMaintenanceEventPage((await searchParams)?.historico);
+  const query = await searchParams;
+  const historyPage = parseMaintenanceEventPage(query?.historico);
+  const photoPage = parseMaintenanceEventPage(query?.fotosHistorico);
   const [order, customWhatsAppTemplates, organization] = await Promise.all([
     getMaintenanceOrderById(id, historyPage),
     getActiveCustomMessageTemplatesForMaintenance(),
@@ -212,11 +217,14 @@ export default async function ManutencaoDetalhePage({
           >
             Editar dados básicos
           </Link>
+          {order.status !== "cancelado" && <DevicePhotoDialog orderId={order.id} stage={maintenancePhotoStage(order.status)} initiallyOpen={query?.fotos === "1"} />}
           <DeleteMaintenanceButton
             action={deleteMaintenanceOrderAction.bind(null, order.id)}
           />
         </div>
       </div>
+
+      <DevicePhotoHistory orderId={order.id} page={photoPage} eventPage={historyPage} />
 
       <MaintenanceStatusControls
         currentStatus={order.status}

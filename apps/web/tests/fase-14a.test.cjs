@@ -236,3 +236,228 @@ test('edicao de venda calcula total no servidor e limita por organizacao', async
   const { getSuggestedUnitPrice } = loader()('src/lib/products/format.ts');
   assert.equal(getSuggestedUnitPrice('case', { default_price: '25.50' }), 25.5);
 });
+
+test('criação normal e rápida podem abrir as fotos só depois de salvar a OS', async () => {
+  const calls = [];
+  const client = { rpc(name, args) {
+    calls.push({ name, args });
+    return { maybeSingle: async () => ({ data: { order_id: customerId }, error: null }) };
+  } };
+  const actions = loader(boundaries(client))('src/app/(dashboard)/manutencoes/actions.ts');
+  const values = { request_id: requestId, reported_issue: 'Tela trincada', open_device_photos: '1' };
+  const redirect = new RegExp('REDIRECT:/manutencoes/' + customerId + '\\?fotos=1$');
+  await assert.rejects(actions.createQuickMaintenanceOrderAction({}, form({ ...values, device_model: 'A14' })), redirect);
+  await assert.rejects(actions.createMaintenanceOrderAction({}, form({ ...values, model: 'A14', customer_id: customerId })), redirect);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(({ name }) => name === 'create_maintenance_intake'));
+  assert.equal(calls[0].args.p_customer_id, null);
+  assert.equal(calls[0].args.p_customer_phone, null);
+  assert.equal(calls[0].args.p_quick, true);
+});
+
+test('imagem real é decodificada, orientada e gravada em JPEG sem EXIF', async () => {
+  const sharp = require('sharp');
+  const { prepareMaintenancePhoto } = loader()('src/lib/maintenance/device-photo-image.ts');
+  const original = await sharp({ create: { width: 40, height: 20, channels: 3, background: 'red' } })
+    .jpeg().withMetadata({ orientation: 6 }).toBuffer();
+  const photo = new File([original], 'foto.jpg', { type: 'image/jpeg' });
+  const sanitized = await prepareMaintenancePhoto(photo);
+  const metadata = await sharp(sanitized).metadata();
+  assert.equal(metadata.format, 'jpeg');
+  assert.deepEqual([metadata.width, metadata.height], [20, 40]);
+  assert.equal(metadata.exif, undefined);
+  const png = await sharp({ create: { width: 3000, height: 1500, channels: 3, background: 'white' } }).png().toBuffer();
+  assert.equal((await sharp(await prepareMaintenancePhoto(new File([png], 'imagem.png'))).metadata()).width, 2560);
+  for (const invalid of [
+    new File(['<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"></svg>'], 'foto.jpg', { type: 'image/jpeg' }),
+    new File(['corrompido'], 'foto.png', { type: 'image/png' }),
+    new File([Buffer.alloc(3 * 1024 * 1024 + 1)], 'grande.jpg')
+  ]) await assert.rejects(prepareMaintenancePhoto(invalid));
+});
+
+test('ação de fotos só informa sucesso após confirmação; repetição conserva chave e vínculo', async () => {
+  const calls = [];
+  const uploads = [];
+  const stored = new Set();
+  let ready = false;
+  let finalize = false;
+  let reservationError;
+  const admin = {
+    rpc(name, args) {
+      calls.push({ name, args });
+      return { single: async () => reservationError && !args.p_complete ? { error: { code: reservationError } } : {
+        data: { object_path: 'caminho-reservado.jpg', complete: args.p_complete ? (ready = finalize && stored.size > 0) : ready }
+      } };
+    },
+    storage: { from: bucket => ({ upload: async (key, bytes, options) => {
+      uploads.push({ bucket, key, size: bytes.length, options });
+      if (stored.has(key)) return { error: { statusCode: '409' } };
+      stored.add(key);
+      throw new Error('Resposta perdida após gravar o arquivo');
+    } }) }
+  };
+  const load = loader({ ...boundaries({}), '@/lib/supabase/admin': { createAdminClient: () => admin } });
+  const { saveMaintenancePhoto } = load('src/app/(dashboard)/manutencoes/device-photo-actions.ts');
+  const sharp = require('sharp');
+  const image = await sharp({ create: { width: 10, height: 10, channels: 3, background: 'red' } }).png().toBuffer();
+  const data = form({ orderId: customerId, operationId: requestId, position: 'front', stage: 'intake', organization_id: 'forjada' });
+  data.set('photo', new File([image], 'foto.png', { type: 'image/png' }));
+  reservationError = '42501';
+  assert.match((await saveMaintenancePhoto(data)).error, /acesso/);
+  assert.equal(uploads.length, 0);
+  reservationError = undefined;
+  assert.equal((await saveMaintenancePhoto(data)).retry, true);
+  finalize = true;
+  assert.deepEqual(await saveMaintenancePhoto(data), { saved: true });
+  assert.deepEqual(await saveMaintenancePhoto(data), { saved: true });
+  assert.equal(uploads.length, 2);
+  assert.equal(stored.size, 1);
+  assert.ok(uploads.every(({ bucket, key, options }) =>
+    bucket === 'maintenance-photos' && key === 'caminho-reservado.jpg' && options.upsert === false));
+  assert.ok(calls.every(({ args }) => args.p_org === org.id && args.p_order === customerId
+    && args.p_actor === customerId && args.p_operation === requestId && args.p_sha256.length === 64));
+
+  const denied = loader({
+    ...boundaries({}), '@/lib/auth/queries': { requireAuth: async () => { throw new Error('LOGIN'); } },
+    '@/lib/supabase/admin': { createAdminClient() { assert.fail('cliente privilegiado sem sessão'); } }
+  })('src/app/(dashboard)/manutencoes/device-photo-actions.ts');
+  await assert.rejects(denied.saveMaintenancePhoto(data), /LOGIN/);
+});
+
+test('rota de foto exige o par OS e foto e assina somente após encontrar registro visível', async () => {
+  let returned;
+  const where = [];
+  let signatures = 0;
+  const query = { select: () => query, not: () => query, eq(key, value) { where.push([key,value]); return query; },
+    maybeSingle: async () => ({ data: returned }) };
+  const load = loader(boundaries({
+    from: () => query,
+    storage: { from(bucket) { assert.equal(bucket, 'maintenance-photos'); return {
+      async createSignedUrl(key, seconds) {
+        signatures++;
+        assert.equal(key, 'arquivo.jpg');
+        assert.equal(seconds, 60);
+        return { data: { signedUrl: 'https://storage.example/temporaria' } };
+      }
+    }; } }
+  }));
+  const { GET } = load('src/app/(dashboard)/manutencoes/[id]/fotos/[photoId]/route.ts');
+  const context = { params: Promise.resolve({ id: customerId, photoId: requestId }) };
+  assert.equal((await GET(new Request('https://app.example'), context)).status, 404);
+  assert.equal(signatures, 0);
+  assert.deepEqual(where, [['organization_id',org.id],['order_id',customerId],['id',requestId]]);
+  returned = { object_path: 'arquivo.jpg' };
+  const response = await GET(new Request('https://app.example'), context);
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(response.headers.get('Location'), 'https://storage.example/temporaria');
+  assert.equal(signatures, 1);
+});
+
+test('pop-up mantém duas posições independentes, cancela sem upload e serializa o botão salvar', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap');
+  Object.defineProperty(globalThis, 'createImageBitmap', { configurable: true, value: async () => ({ width: 40, height: 20, close() {} }) });
+  t.after(() => previous ? Object.defineProperty(globalThis, 'createImageBitmap', previous) : delete globalThis.createImageBitmap);
+  const hooks = [];
+  let cursor = 0;
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const calls = [];
+  const load = loader({
+    react: {
+      ...React,
+      useEffect() {},
+      useCallback(callback) { return callback; },
+      useId: () => 'device-photo-test',
+      useRef(value) { return hooks[cursor++] ??= { current: value }; },
+      useState(value) {
+        const index = cursor++;
+        if (!(index in hooks)) hooks[index] = value;
+        return [hooks[index], next => { hooks[index] = typeof next === 'function' ? next(hooks[index]) : next; }];
+      }
+    },
+    'next/navigation': { useRouter: () => ({ refresh() {} }) },
+    './device-photo-actions': { async recoverMaintenancePhotos(id) { assert.equal(id, customerId); return { recovered: 1 }; }, async saveMaintenancePhoto(data) {
+      calls.push(data);
+      await gate;
+      return { saved: true };
+    } }
+  });
+  const { DevicePhotoDialog } = load('src/app/(dashboard)/manutencoes/device-photo-dialog.tsx');
+  function collect(tree, predicate) {
+    if (!React.isValidElement(tree)) return [];
+    return [ ...(predicate(tree) ? [tree] : []),
+      ...React.Children.toArray(tree.props.children).flatMap(child => collect(child, predicate))];
+  }
+  function view() {
+    cursor = 0;
+    const tree = DevicePhotoDialog({ orderId: customerId, stage: 'intake' });
+    collect(tree, el => el.type === 'dialog')[0].props.ref.current = dialog;
+    return tree;
+  }
+  const fields = () => collect(view(), el => el.type === 'input');
+  const button = text => collect(view(), el => el.type === 'button' && el.props.children === text)[0];
+  const open = () => collect(view(), el => el.props['aria-haspopup'] === 'dialog')[0].props.onClick();
+  const preview = () => collect(view(), el => typeof el.props.src === 'string' && el.props.src.startsWith('blob:'));
+  async function take(index, name, type = 'image/jpeg') {
+    fields()[index].props.onChange({ currentTarget: { files: [new File([name], name, { type })], value: name } });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+
+  open();
+  assert.equal(dialog.open, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(collect(view(), el => el.props.children === 'Uma foto de um envio anterior foi recuperada.').length);
+  assert.equal(calls.length, 0);
+  assert.equal(fields().length, 2);
+  assert.ok(fields().every(field => field.props.accept === 'image/*' && field.props.capture === 'environment'));
+  await take(0, 'frente.jpg');
+  await take(1, 'traseira.jpg');
+  assert.deepEqual(preview().map(({ props }) => props.alt), ['Prévia da foto frontal do aparelho','Prévia da foto traseira do aparelho']);
+  const original = preview().map(({ props }) => props.src);
+  await take(0, 'refeita.jpg');
+  assert.notEqual(preview()[0].props.src, original[0]);
+  assert.equal(preview()[1].props.src, original[1]);
+  await take(1, 'inválida.svg', 'image/svg+xml');
+  assert.equal(preview()[1].props.src, original[1]);
+  assert.equal(collect(view(), el => el.props.role === 'alert').length, 1);
+  button('Cancelar').props.onClick();
+  assert.equal(dialog.open, false);
+  assert.equal(preview().length, 0);
+  assert.equal(calls.length, 0);
+
+  open();
+  await take(1, 'somente-traseira.jpg');
+  const submit = button('Salvar fotos').props.onClick;
+  const first = submit();
+  await submit();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].get('position'), 'rear');
+  assert.equal(calls[0].get('orderId'), customerId);
+  assert.equal(button('Salvando fotos…').props.disabled, true);
+  release();
+  await first;
+  assert.equal(dialog.open, false);
+});
+
+test('recuperação da foto após recarga usa apenas OS e identidade da sessão', async () => {
+  const calls = [];
+  const refreshes = [];
+  const load = loader({
+    ...boundaries({}),
+    'next/cache': { revalidatePath: value => refreshes.push(value) },
+    '@/lib/supabase/admin': { createAdminClient: () => ({ rpc(name, args) {
+      calls.push({ name, args });
+      return { data: calls.length === 1 ? 1 : 0 };
+    } }) }
+  });
+  const { recoverMaintenancePhotos } = load('src/app/(dashboard)/manutencoes/device-photo-actions.ts');
+  assert.deepEqual(await recoverMaintenancePhotos('inválida'), { error: true });
+  assert.deepEqual(await recoverMaintenancePhotos(customerId), { recovered: 1 });
+  assert.deepEqual(await recoverMaintenancePhotos(customerId), { recovered: 0 });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(({ name, args }) => name === 'recover_maintenance_photos'
+    && args.p_org === org.id && args.p_actor === customerId && args.p_order === customerId));
+  assert.deepEqual(refreshes, ['/manutencoes/' + customerId]);
+});

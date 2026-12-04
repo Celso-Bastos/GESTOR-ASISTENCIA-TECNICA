@@ -442,7 +442,8 @@ async function createOrderTransaction(
     customer_address_action?: "set" | "clear";
     customer_address_customer_id?: string;
   },
-  quick = false
+  quick = false,
+  openPhotos = false
 ): Promise<MaintenanceActionState> {
   if (!z.string().uuid().safeParse(values.request_id).success) {
     return { error: "Reabra o formulário para iniciar uma nova tentativa de cadastro.", values };
@@ -478,7 +479,7 @@ async function createOrderTransaction(
   revalidatePath("/clientes");
   revalidatePath("/manutencoes");
   revalidatePath("/dashboard");
-  redirect(`/manutencoes/${order.order_id}`);
+  redirect(`/manutencoes/${order.order_id}${openPhotos ? "?fotos=1" : ""}`);
 }
 
 export async function createMaintenanceOrderAction(
@@ -489,7 +490,7 @@ export async function createMaintenanceOrderAction(
   if (!context.ok) return { error: context.error, values };
   const parsed = createMaintenanceOrderSchema.safeParse(createInput(values));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Revise os dados da manutenção.", values };
-  return createOrderTransaction(context, values, parsed.data);
+  return createOrderTransaction(context, values, parsed.data, false, formData.get("open_device_photos") === "1");
 }
 
 export async function createQuickMaintenanceOrderAction(
@@ -518,7 +519,7 @@ export async function createQuickMaintenanceOrderAction(
     warranty_enabled: false,
     warranty_signed: false,
     warranty_amount: undefined, warranty_unit: undefined, warranty_started_at: undefined, warranty_notes: undefined
-  }, true);
+  }, true, formData.get("open_device_photos") === "1");
 }
 
 export async function updateMaintenanceOrderAction(

@@ -212,6 +212,10 @@ export function QuickMaintenanceForm({ requestId }: { requestId: string }) {
         >
           {isPending ? "Salvando..." : "Salvar manutenção"}
         </button>
+        <button type="submit" name="open_device_photos" value="1" disabled={isPending}
+          className="min-h-12 rounded-md border border-line-strong bg-surface px-4 text-sm font-semibold text-body focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50">
+          Salvar OS e abrir Fotos do aparelho
+        </button>
         <Link
           className="inline-flex h-12 items-center justify-center rounded-md border border-line-strong bg-surface px-5 text-sm font-semibold text-body transition hover:bg-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
           href="/manutencoes/nova"

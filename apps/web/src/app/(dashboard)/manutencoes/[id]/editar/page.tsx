@@ -3,6 +3,8 @@ import {
   getMaintenanceOrderById,
   updateMaintenanceOrderAction
 } from "../../actions";
+import { DevicePhotoDialog } from "../../device-photo-dialog";
+import { maintenancePhotoStage } from "@/lib/maintenance/device-photos";
 import { MaintenanceForm } from "../../maintenance-form";
 import {
   getMaintenanceCustomer,
@@ -67,6 +69,7 @@ export default async function EditarManutencaoPage({
         </p>
       </div>
 
+      {order.status !== "cancelado" && <div><DevicePhotoDialog orderId={order.id} stage={maintenancePhotoStage(order.status)} /></div>}
       <MaintenanceForm
         action={updateMaintenanceOrderAction.bind(null, order.id)}
         initialValues={{
