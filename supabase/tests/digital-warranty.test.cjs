@@ -12,7 +12,9 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
  try {
   await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth; create table auth.users(id uuid primary key,email text,raw_app_meta_data jsonb);
-    create function auth.uid() returns uuid language sql as $$ select null::uuid $$;
+    create function auth.uid() returns uuid language sql as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+    grant usage on schema auth to authenticated;
+    grant execute on function auth.uid() to authenticated;
     create schema storage;
     create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
     create table storage.objects(name text,bucket_id text,metadata jsonb);
@@ -21,7 +23,7 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
     grant select on storage.objects to authenticated,anon;
     create policy test_open on storage.objects for select using (true);`);
   await db.exec(migration('0001_initial_schema.sql').replace('create extension if not exists pgcrypto;',''));
-  for(const file of ['0004_add_warranty_to_maintenance_orders.sql','0012_account_requests.sql','0013_account_request_password_signup.sql','0024_maintenance_device_photos.sql','0025_digital_warranty.sql']) await db.exec(migration(file));
+  for(const file of ['0002_customers_active_phone_unique.sql','0004_add_warranty_to_maintenance_orders.sql','0009_allow_customers_without_phone.sql','0010_atomic_maintenance_intake.sql','0011_restore_archived_customer_on_intake.sql','0012_account_requests.sql','0013_account_request_password_signup.sql','0014_customer_address_birth_date.sql','0016_quick_maintenance_customer_address.sql','0024_maintenance_device_photos.sql','0025_digital_warranty.sql']) await db.exec(migration(file));
   await q("insert into auth.users(id) values($1),($2)",[actor,outsider]);
   await q("insert into organizations(id,name,slug) values($1,'Loja','loja'),($2,'Outra','outra')",[org,other]);
   await q("insert into organization_members(organization_id,user_id,role) values($1,$2,'employee'),($3,$4,'owner')",[org,actor,other,outsider]);
@@ -76,5 +78,31 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
    const {rows}=await q("select allow_digital_warranty_request(5) as allowed");
    assert.equal(rows[0].allowed,i<40);
   }
+
+  await db.exec(migration('0026_additional_warranty_by_order.sql'));
+  assert.equal((await source()).additionalAmount,null);
+  const newTerm=async(hash,version=2)=>(await q(
+    "select prepare_digital_warranty($1,$2,$3,$4,$5,$6) as id",[org,order,actor,hash,await source(),{version}]
+  )).rows[0].id;
+  await assert.rejects(newTerm('0'.repeat(64)),/Defina na OS/);
+  await q("update maintenance_orders set additional_warranty_amount=0,additional_warranty_unit='months' where id=$1",[order]);
+  assert.equal((await source()).additionalAmount,0);
+  await assert.rejects(newTerm('0'.repeat(64),1),/Defina na OS/);
+  await newTerm('0'.repeat(64));
+  await q("update maintenance_orders set additional_warranty_amount=6 where id=$1",[order]);
+  assert.equal(await sign('0'.repeat(64),'7'.repeat(64)),null);
+  assert.equal((await q("select signer from digital_warranty_requests where id=$1",[id])).rows[0].signer,'Cliente');
+  await assert.rejects(q("update maintenance_orders set additional_warranty_amount=61 where id=$1",[order]),/maintenance_additional_warranty_valid/);
+  await assert.rejects(q("update maintenance_orders set additional_warranty_unit=null where id=$1",[order]),/maintenance_additional_warranty_valid/);
+  await db.exec("grant select,insert,update on customers,devices,maintenance_orders,maintenance_events to authenticated;");
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
+  await db.exec("set role authenticated;");
+  const opened=await q("select * from create_maintenance_intake($1,$2,null,null,null,$3,true)",
+    [org,randomUUID(),{device:{model:'Modelo rápido'},reported_issue:'Reparo',additional_warranty_amount:30,additional_warranty_unit:'days'}]);
+  await db.exec("reset role;");
+  assert.deepEqual((await q("select additional_warranty_amount,additional_warranty_unit from maintenance_orders where id=$1",[opened.rows[0].order_id])).rows[0],
+    {additional_warranty_amount:30,additional_warranty_unit:'days'});
+  assert.equal((await source()).additionalAmount,6);
+
  }finally{await db.close();}
 });

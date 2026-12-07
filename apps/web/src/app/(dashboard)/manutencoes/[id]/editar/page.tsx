@@ -89,6 +89,8 @@ export default async function EditarManutencaoPage({
           estimated_price: priceToInput(order.estimated_price),
           final_price: priceToInput(order.final_price),
           internal_notes: order.internal_notes ?? "",
+          additional_warranty_amount: String(order.additional_warranty_amount ?? ""),
+          additional_warranty_unit: order.additional_warranty_unit ?? "",
           warranty_enabled: order.warranty_enabled ? "on" : "",
           warranty_signed: order.warranty_signed ? "on" : "",
           warranty_amount: order.warranty_amount

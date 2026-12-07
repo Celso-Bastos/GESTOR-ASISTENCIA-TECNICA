@@ -29,8 +29,9 @@ export async function prepareDigitalWarranty(orderId:string,form:FormData) {
  const admin=createAdminClient();
  const result=await admin.rpc("digital_warranty_source",{p_org:org.id,p_order:orderId});
  const source=result.data as WarrantySource|null;
- if(!source?.customer || !source.model || !source.warranty || !["pronto_para_entrega","entregue"].includes(source.status))
-  return {error:"Confira a configuração do termo, os dados do cliente e do aparelho e a garantia na OS concluída."};
+ if(!source?.customer || ["Cliente não informado","Cliente sem nome"].includes(source.customer) || !source.model || !["pronto_para_entrega","entregue"].includes(source.status))
+  return {error:"Confira a configuração do termo e os dados do cliente e do aparelho na OS concluída."};
+ if(source.additionalAmount == null || !source.additionalUnit) return {error:"Defina na OS a garantia contratual adicional. Informe zero para confirmar que não há extensão."};
  const document=buildDigitalWarranty(source,parse.data.service,parse.data.parts);
  try { await createWarrantyPdf(document,randomUUID(),source.customer,new Date().toISOString(),[]); }
  catch { return {error:"O termo contém caracteres que o PDF não consegue exibir. Revise os campos."}; }

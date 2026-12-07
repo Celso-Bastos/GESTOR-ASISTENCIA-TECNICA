@@ -26,6 +26,7 @@ import { MaintenanceTimeline } from "../maintenance-timeline";
 import { getActiveCustomMessageTemplatesForMaintenance } from "@/lib/messages/maintenance-queries";
 import { CustomWhatsAppMessageForm } from "../../mensagens/custom-whatsapp-message-form";
 import { WhatsAppButton } from "../../mensagens/whatsapp-button";
+import { additionalWarrantyLabel } from "@/lib/maintenance/additional-warranty";
 import { DigitalWarrantyOrder } from "@/components/digital-warranty-admin";
 import { getDigitalWarrantyHistory } from "@/lib/maintenance/digital-warranty-queries";
 import { MaintenanceWarrantyDocument } from "@/components/maintenance-warranty-document";
@@ -229,7 +230,12 @@ export default async function ManutencaoDetalhePage({
 
       <DevicePhotoHistory orderId={order.id} page={photoPage} eventPage={historyPage} />
 
-      <DigitalWarrantyOrder order={order.id} history={history} loadError={warrantyError} eligible={Boolean(order.warranty_enabled && ["pronto_para_entrega","entregue"].includes(order.status))} />
+      <section className="grid gap-1 rounded-md border border-line bg-surface p-4">
+        <h2 className="font-semibold">Garantia da manutenção</h2>
+        <p>Garantia contratual adicional: {additionalWarrantyLabel(order.additional_warranty_amount, order.additional_warranty_unit)}</p>
+        {typeof order.additional_warranty_amount === "number" && order.additional_warranty_amount > 0 && <p className="text-sm text-muted">Contada após o prazo legal aplicável.</p>}
+      </section>
+      <DigitalWarrantyOrder order={order.id} history={history} loadError={warrantyError} eligible={["pronto_para_entrega","entregue"].includes(order.status)} additionalAmount={order.additional_warranty_amount} additionalUnit={order.additional_warranty_unit} />
       <MaintenanceStatusControls
         currentStatus={order.status}
         orderId={order.id}

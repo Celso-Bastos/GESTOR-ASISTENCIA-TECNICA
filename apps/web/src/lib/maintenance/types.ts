@@ -58,6 +58,8 @@ export type MaintenanceOrderDetail = {
   warranty_unit: "days" | "months" | null;
   warranty_started_at: string | null;
   warranty_expires_at: string | null;
+  additional_warranty_amount: number | null;
+  additional_warranty_unit: "days" | "months" | null;
   warranty_notes: string | null;
   warranty_message_sent_at: string | null;
   created_at: string;

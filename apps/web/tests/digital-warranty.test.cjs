@@ -10,13 +10,13 @@ function load(name,overrides={}){
  const result={exports:{}};
  const content=readFileSync(path.join(__dirname,'../src/lib/maintenance',name+'.ts'),'utf8');
  const {outputText}=ts.transpileModule(content,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}});
- new Function('module','exports','require',outputText)(result,result.exports,requested=>Object.hasOwn(overrides,requested) ? overrides[requested] : require(requested));
+ new Function('module','exports','require',outputText)(result,result.exports,requested=>Object.hasOwn(overrides,requested) ? overrides[requested] : requested.startsWith("./") ? load(requested.slice(2),overrides) : require(requested));
  return result.exports;
 }
 const model=load('digital-warranty');
 const {createWarrantyPdf}=load('digital-warranty-pdf');
 const settings={trade:'Assistência Fictícia',legal:'Assistência Fictícia Ltda.',tax:'04.252.011/0001-10',phone:'11999999999',whatsapp:'',email:'',address:'Rua Exemplo, 42',city:'São Paulo',state:'SP',months:3,extra:''};
-const source={settings,number:'0042',customer:'Cliente Fictício',brand:'Marca',model:'Modelo',delivered:null,completed:'2026-12-07T12:00:00Z'};
+const source={settings,number:'0042',customer:'Cliente Fictício',brand:'Marca',model:'Modelo',delivered:null,additionalAmount:3,additionalUnit:'months',completed:'2026-12-07T12:00:00Z'};
 test('modelo inclui as dez condições, preserva garantia legal e valida os dados',()=>{
  assert.equal(model.warrantySettings.safeParse(settings).success,true);
  assert.equal(model.validTaxId('000.000.000-00'),false);
@@ -28,7 +28,14 @@ test('modelo inclui as dez condições, preserva garantia legal e valida os dado
  assert.ok(!/Excesso de cola|Vazamento de luz/i.test(text));
  assert.match(text,/90 dias/);
  assert.match(text,/Garantia contratual adicional/);
- assert.doesNotMatch(JSON.stringify(model.buildDigitalWarranty({...source,settings:{...settings,months:0}},'Reparo','')),/Garantia contratual adicional/);
+ const term=(amount,unit)=>JSON.stringify(model.buildDigitalWarranty({...source,additionalAmount:amount,additionalUnit:unit},'Reparo',''));
+ assert.match(term(3,'months'),/3 meses de garantia/);
+ assert.match(term(6,'months'),/6 meses de garantia/);
+ assert.match(term(30,'days'),/30 dias de garantia/);
+ assert.match(term(0,'months'),/Não foi oferecida garantia contratual adicional/);
+ assert.match(term(0,'months'),/90 dias/);
+ assert.match(term(null,null),/será definido na ordem de serviço/);
+ assert.doesNotMatch(term(null,null),/3 meses de garantia/);
  assert.equal(model.signatureStrokes.safeParse([[[0,0],[0,0]]]).success,false);
  assert.equal(model.signatureStrokes.safeParse([[[0,0],[800,400]]]).success,true);
 });
@@ -171,4 +178,19 @@ test('reabrir recupera apenas a cópia daquele termo e o teclado produz um traç
  assert.notEqual(submission.copy,receipt);
  assert.deepEqual(submission.strokes,[[[500,500],[500,520],[505,520]]]);
  assert.equal(records.get('warranty-copy:'+contextA),receipt);
+});
+
+test('prazo adicional distingue ausência, limpeza, zero e edição sem alteração',()=>{
+ const {readAdditionalWarranty}=load('additional-warranty');
+ const form=(values)=>{const data=new FormData();for(const [key,value] of Object.entries(values))data.set(key,value);return data;};
+ const input=(amount,unit='months')=>({additional_warranty_amount:amount,additional_warranty_unit:unit});
+ assert.deepEqual(readAdditionalWarranty(form({notes:'observação'})),{});
+ assert.deepEqual(readAdditionalWarranty(form(input(''))),{additional_warranty_amount:null,additional_warranty_unit:null});
+ assert.deepEqual(readAdditionalWarranty(form(input('0'))),{additional_warranty_amount:0,additional_warranty_unit:'months'});
+ assert.equal(readAdditionalWarranty(form(input('30','days'))).additional_warranty_amount,30);
+ assert.equal(readAdditionalWarranty(form(input('6'))).additional_warranty_amount,6);
+ assert.deepEqual(readAdditionalWarranty(form({...input('3'),original_additional_warranty_amount:'3',original_additional_warranty_unit:'months'}),{keepUnchanged:true}),{});
+ for(const value of [input('1.5'),input('-1'),input('61'),input('1826','days'),input('3','years')]) {
+  assert.throws(()=>readAdditionalWarranty(form(value)));
+ }
 });

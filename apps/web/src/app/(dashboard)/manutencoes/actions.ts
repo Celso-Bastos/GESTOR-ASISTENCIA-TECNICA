@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
+import { readAdditionalWarranty } from "@/lib/maintenance/additional-warranty";
 import { redirect } from "next/navigation";
 import { requireAuth } from "@/lib/auth/queries";
 import {
@@ -84,6 +85,8 @@ function todayISO() {
 
 function formValues(formData: FormData) {
   return {
+    additional_warranty_amount: String(formData.get("additional_warranty_amount") ?? ""),
+    additional_warranty_unit: String(formData.get("additional_warranty_unit") ?? ""),
     request_id: String(formData.get("request_id") ?? ""),
     customer_mode: String(formData.get("customer_mode") ?? "existing"),
     customer_id: String(formData.get("customer_id") ?? ""),
@@ -142,6 +145,8 @@ function createInput(values: Record<string, string>) {
 function quickFormValues(formData: FormData) {
   const address = String(formData.get("customer_address") ?? "");
   return {
+    additional_warranty_amount: String(formData.get("additional_warranty_amount") ?? ""),
+    additional_warranty_unit: String(formData.get("additional_warranty_unit") ?? ""),
     request_id: String(formData.get("request_id") ?? ""),
     customer_name: String(formData.get("customer_name") ?? ""),
     phone: String(formData.get("phone") ?? ""),
@@ -442,6 +447,7 @@ async function createOrderTransaction(
     customer_address_action?: "set" | "clear";
     customer_address_customer_id?: string;
   },
+  formData: FormData,
   quick = false,
   openPhotos = false
 ): Promise<MaintenanceActionState> {
@@ -449,7 +455,8 @@ async function createOrderTransaction(
     return { error: "Reabra o formulário para iniciar uma nova tentativa de cadastro.", values };
   }
   let warranty: ReturnType<typeof buildWarrantyPayload>;
-  try { warranty = buildWarrantyPayload(input); }
+  let additional: ReturnType<typeof readAdditionalWarranty>;
+  try { warranty = buildWarrantyPayload(input); additional = readAdditionalWarranty(formData); }
   catch (error) {
     return { error: error instanceof Error ? error.message : "Revise a garantia.", values };
   }
@@ -460,7 +467,7 @@ async function createOrderTransaction(
     p_customer_id: input.customer_mode === "existing" ? input.customer_id : null,
     p_customer_name: input.customer_name ?? null,
     p_customer_phone: input.customer_phone ?? null,
-    p_input: { ...input, ...warranty },
+    p_input: { ...input, ...warranty, ...additional },
     p_quick: quick
   }).maybeSingle<{ order_id: string; order_number: string }>();
   if (error || !order) {
@@ -490,7 +497,7 @@ export async function createMaintenanceOrderAction(
   if (!context.ok) return { error: context.error, values };
   const parsed = createMaintenanceOrderSchema.safeParse(createInput(values));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Revise os dados da manutenção.", values };
-  return createOrderTransaction(context, values, parsed.data, false, formData.get("open_device_photos") === "1");
+  return createOrderTransaction(context, values, parsed.data, formData, false, formData.get("open_device_photos") === "1");
 }
 
 export async function createQuickMaintenanceOrderAction(
@@ -519,7 +526,7 @@ export async function createQuickMaintenanceOrderAction(
     warranty_enabled: false,
     warranty_signed: false,
     warranty_amount: undefined, warranty_unit: undefined, warranty_started_at: undefined, warranty_notes: undefined
-  }, true, formData.get("open_device_photos") === "1");
+  }, formData, true, formData.get("open_device_photos") === "1");
 }
 
 export async function updateMaintenanceOrderAction(
@@ -534,6 +541,9 @@ export async function updateMaintenanceOrderAction(
     return { error: context.error, values };
   }
 
+  let additional: ReturnType<typeof readAdditionalWarranty>;
+  try { additional = readAdditionalWarranty(formData, { keepUnchanged: true }); }
+  catch (error) { return {error: error instanceof Error ? error.message : "Revise a garantia adicional.",values}; }
   const parsed = updateMaintenanceOrderSchema.safeParse(updateInput(values));
 
   if (!parsed.success) {
@@ -687,7 +697,8 @@ export async function updateMaintenanceOrderAction(
       estimated_price: estimatedPrice,
       final_price: finalPrice,
       internal_notes: parsed.data.internal_notes ?? null,
-      ...warrantyPayload
+      ...warrantyPayload,
+      ...additional
     })
     .eq("id", orderId)
     .eq("organization_id", organization.id)

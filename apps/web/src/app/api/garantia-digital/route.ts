@@ -66,6 +66,8 @@ export async function POST(request:Request) {
   if(!data) return reply({error:"Link indisponível. Solicite outro à assistência."},404);
   const {data:source}=await admin.rpc("digital_warranty_source",{p_org:data.organization_id,p_order:data.order_id});
   if(!source || source.revision!==data.source.revision ||
+    data.source.additionalAmount == null || !data.source.additionalUnit ||
+    source.additionalAmount!==data.source.additionalAmount || source.additionalUnit!==data.source.additionalUnit ||
     Object.keys(data.source).some(key=>key!=="settings" && source[key]!==data.source[key as keyof typeof data.source]))
     return reply({error:"Os dados do termo mudaram. Solicite outro link."},409);
   return reply({document:data.document,id:data.id});

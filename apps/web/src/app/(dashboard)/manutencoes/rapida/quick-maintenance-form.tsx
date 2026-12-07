@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AdditionalWarrantyFields } from "@/components/additional-warranty-fields";
 import { useActionState, useRef, useState } from "react";
 import { normalizePhoneBR } from "@/lib/phone";
 import {
@@ -197,6 +198,8 @@ export function QuickMaintenanceForm({ requestId }: { requestId: string }) {
         Você pode abrir uma manutenção rápida mesmo sem os dados do cliente.
         Depois será possível completar as informações na edição da OS.
       </p>
+
+      <AdditionalWarrantyFields amount={valueFrom(state, "additional_warranty_amount")} unit={valueFrom(state, "additional_warranty_unit")} />
 
       {state.error ? (
         <p role="alert" className="rounded-md border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">

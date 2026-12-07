@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AdditionalWarrantyFields } from "@/components/additional-warranty-fields";
 import { useActionState, useState } from "react";
 import {
   maintenanceStatusLabels,
@@ -251,7 +252,7 @@ export function MaintenanceForm({
 
       <fieldset className="grid gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:p-5">
         <legend className="px-1 text-sm font-semibold text-foreground">
-          Garantia
+          Termo físico e vigência registrada
         </legend>
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -262,7 +263,7 @@ export function MaintenanceForm({
               name="warranty_enabled"
               type="checkbox"
             />
-            Ativar garantia
+            Acompanhar vigência da garantia registrada
           </label>
 
           <label className="flex min-h-12 items-center gap-3 rounded-md border border-line bg-surface-muted px-3 text-sm font-medium text-body">
@@ -323,6 +324,12 @@ export function MaintenanceForm({
           />
         </label>
       </fieldset>
+
+      {mode !== "create" && <>
+        <input type="hidden" name="original_additional_warranty_amount" value={initialValues?.additional_warranty_amount ?? ""} />
+        <input type="hidden" name="original_additional_warranty_unit" value={initialValues?.additional_warranty_unit ?? ""} />
+      </>}
+      <AdditionalWarrantyFields amount={valueFrom(state, initialValues, "additional_warranty_amount")} unit={valueFrom(state, initialValues, "additional_warranty_unit")} />
 
       {state.error ? (
         <p role="alert" className="rounded-md border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">
