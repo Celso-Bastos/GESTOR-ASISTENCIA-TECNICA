@@ -3,6 +3,7 @@ import {
   getMaintenanceOrderById,
   updateMaintenanceOrderAction
 } from "../../actions";
+import { formatCostInput } from "@/lib/maintenance/maintenance-cost";
 import { DevicePhotoDialog } from "../../device-photo-dialog";
 import { maintenancePhotoStage } from "@/lib/maintenance/device-photos";
 import { MaintenanceForm } from "../../maintenance-form";
@@ -89,6 +90,8 @@ export default async function EditarManutencaoPage({
           estimated_price: priceToInput(order.estimated_price),
           final_price: priceToInput(order.final_price),
           internal_notes: order.internal_notes ?? "",
+          maintenance_cost: formatCostInput(order.maintenance_cost),
+          original_maintenance_cost: formatCostInput(order.maintenance_cost,"."),
           additional_warranty_amount: String(order.additional_warranty_amount ?? ""),
           additional_warranty_unit: order.additional_warranty_unit ?? "",
           warranty_enabled: order.warranty_enabled ? "on" : "",

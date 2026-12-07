@@ -129,5 +129,31 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
     {additional_warranty_amount:30,additional_warranty_unit:'days'});
   assert.equal((await source()).additionalAmount,6);
 
+
+  await db.exec(migration('0027_maintenance_cost.sql'));
+  assert.equal(await intakeDefinition(),before);
+  assert.equal((await q("select maintenance_cost from maintenance_orders where id=$1",[order])).rows[0].maintenance_cost,null);
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
+  await db.exec("set role authenticated;");
+  const costKey=randomUUID();
+  const openCost=(key,value)=>q("select * from create_maintenance_intake_v3($1,$2,null,null,null,$3,true)",
+    [org,key,{...payload,maintenance_cost:value}]);
+  const paid=await openCost(costKey,'65.50');
+  assert.deepEqual((await openCost(costKey,'9.99')).rows,paid.rows);
+  const free=await openCost(randomUUID(),'0.00');
+  const without=await openCost(randomUUID(),null);
+  for(const value of ['-1','1.001','NaN','Infinity','10000000000']){
+   const key=randomUUID();
+   await assert.rejects(openCost(key,value),/maintenance_orders_cost_valid/);
+   assert.equal((await q("select id from maintenance_orders where intake_request_id=$1",[key])).rows.length,0);
+  }
+  assert.equal((await q("select maintenance_cost from maintenance_orders where id=$1",[paid.rows[0].order_id])).rows[0].maintenance_cost,'65.50');
+  assert.equal((await q("select maintenance_cost from maintenance_orders where id=$1",[free.rows[0].order_id])).rows[0].maintenance_cost,'0.00');
+  assert.equal((await q("select maintenance_cost from maintenance_orders where id=$1",[without.rows[0].order_id])).rows[0].maintenance_cost,null);
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[outsider]);
+  assert.equal((await q("select maintenance_cost from maintenance_orders where id=$1",[paid.rows[0].order_id])).rows.length,0);
+  assert.equal((await q("update maintenance_orders set maintenance_cost=12 where id=$1 returning id",[paid.rows[0].order_id])).rows.length,0);
+  await assert.rejects(openCost(randomUUID(),'15.00'),/indisponível/);
+  await db.exec("reset role;");
  }finally{await db.close();}
 });

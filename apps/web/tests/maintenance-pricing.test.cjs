@@ -108,7 +108,7 @@ test('rápida envia estimado pela RPC existente e nunca preenche final na criaç
     const f = fixture();
     await assert.rejects(f.actions.createQuickMaintenanceOrderAction({}, quick({ estimated_price: input, organization_id: 'forged', final_price: '999' })), /REDIRECT/);
     assert.equal(f.state.order.estimated_price, expected); assert.equal(f.state.order.final_price, null);
-    const call = f.state.rpcs[0]; assert.equal(call.name, 'create_maintenance_intake_v2'); assert.equal(call.args.p_quick, true);
+    const call = f.state.rpcs[0]; assert.equal(call.name, 'create_maintenance_intake_v3'); assert.equal(call.args.p_quick, true);
     assert.equal(call.args.p_organization_id, organizationId); assert.equal(call.args.p_customer_name, null); assert.equal(call.args.p_customer_phone, null);
     assert.equal(Object.hasOwn(call.args.p_input, 'final_price'), false);
   }
@@ -196,4 +196,35 @@ test('edição entregue conserva garantia e usa o preço resultante do formulár
   const f = fixture({ estimated_price: 150 });
   await assert.rejects(f.actions.updateMaintenanceOrderAction('order', {}, edit({ estimated_price: '300', final_price: '', warranty_enabled: 'on', warranty_signed: 'on', warranty_amount: '1', warranty_unit: 'months', warranty_started_at: '2026-01-31' })), /REDIRECT/);
   assert.equal(f.state.order.final_price, 300); assert.equal(f.state.order.warranty_enabled, true); assert.equal(f.state.order.warranty_expires_at, '2026-02-28');
+});
+
+test('custo de manutenção mantém centavos, zero e ausência sem alterar preços', async () => {
+  const { readMaintenanceCost, grossMaintenanceResult, summarizeMaintenanceCosts, formatMaintenanceCents } =
+    loader()('src/lib/maintenance/maintenance-cost.ts');
+  assert.deepEqual(readMaintenanceCost(form({})), {});
+  assert.deepEqual(readMaintenanceCost(form({ maintenance_cost: '' })), {maintenance_cost:null});
+  assert.deepEqual(readMaintenanceCost(form({ maintenance_cost: '1.250,75' })), {maintenance_cost:'1250.75'});
+  assert.deepEqual(readMaintenanceCost(form({ maintenance_cost: '65,50', original_maintenance_cost:'65.50' }),true), {});
+  for (const input of ['-10','NaN','Infinity','65,501','1e3','10000000000','1.234']) assert.throws(() => readMaintenanceCost(form({maintenance_cost:input})));
+  assert.equal(grossMaintenanceResult('180.00','65.50'),11450n);
+  assert.equal(grossMaintenanceResult('65.50','65.50'),0n);
+  assert.equal(grossMaintenanceResult('180.00','0'),18000n);
+  assert.equal(grossMaintenanceResult('180.00',null),null);
+  assert.equal(grossMaintenanceResult(null,'0'),null);
+  assert.equal(formatMaintenanceCents(grossMaintenanceResult(80,100)),'-R$ 20,00');
+  assert.deepEqual(summarizeMaintenanceCosts([{final_price:180,maintenance_cost:65},{final_price:200,maintenance_cost:null}]),
+    {totalCost:6500n,gross:11500n,complete:1,reported:1,pending:1});
+
+  const f=fixture({maintenance_cost:'20.05',final_price:150,estimated_price:100});
+  await assert.rejects(f.actions.createQuickMaintenanceOrderAction({},quick({maintenance_cost:'65,50'})),/REDIRECT/);
+  assert.equal(f.state.rpcs[0].args.p_input.maintenance_cost,'65.50');
+  const invalid=await f.actions.createQuickMaintenanceOrderAction({},quick({maintenance_cost:'2,555'}));
+  assert.equal(invalid.values.maintenance_cost,'2,555');
+  assert.equal(f.state.rpcs.length,1);
+  const updated=fixture({maintenance_cost:'20.05',final_price:150,estimated_price:100});
+  await assert.rejects(updated.actions.updateMaintenanceOrderAction('order',{},edit({maintenance_cost:'0,00',estimated_price:'100'})),/REDIRECT/);
+  assert.equal(updated.state.order.maintenance_cost,'0.00');
+  assert.equal(updated.state.order.final_price,150);
+  await assert.rejects(updated.actions.updateMaintenanceOrderAction('order',{},edit({maintenance_cost:'',estimated_price:'100'})),/REDIRECT/);
+  assert.equal(updated.state.order.maintenance_cost,null);
 });

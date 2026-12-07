@@ -92,7 +92,7 @@ test('actions usam uma RPC e preservam tentativa e organizacao em reenvios', asy
     await assert.rejects(actions.createMaintenanceOrderAction({}, form({ request_id: requestId, model: 'A14', reported_issue: 'Nao carrega', ...extra })), /REDIRECT/);
   }
   assert.equal(calls.length, 5);
-  assert.ok(calls.every(call => call.name === 'create_maintenance_intake_v2' && call.args.p_request_id === requestId && call.args.p_organization_id === org.id));
+  assert.ok(calls.every(call => call.name === 'create_maintenance_intake_v3' && call.args.p_request_id === requestId && call.args.p_organization_id === org.id));
   assert.equal(calls[0].args.p_customer_phone, null);
   assert.equal(calls[3].args.p_customer_id, customerId);
   assert.equal(calls[4].args.p_customer_id, null);
@@ -133,7 +133,7 @@ test('migration ausente gera orientacao e mantem o identificador de tentativa', 
   const client = { rpc() { return { maybeSingle: async () => ({ data: null, error: { code: 'PGRST202' } }) }; } };
   const actions = loader(boundaries(client))('src/app/(dashboard)/manutencoes/actions.ts');
   const result = await actions.createQuickMaintenanceOrderAction({}, form({ request_id: requestId, device_model: 'A14', reported_issue: 'Nao carrega' }));
-  assert.match(result.error, /0026/);
+  assert.match(result.error, /0027/);
   assert.equal(result.values.request_id, requestId);
 });
 
@@ -249,7 +249,7 @@ test('criação normal e rápida podem abrir as fotos só depois de salvar a OS'
   await assert.rejects(actions.createQuickMaintenanceOrderAction({}, form({ ...values, device_model: 'A14' })), redirect);
   await assert.rejects(actions.createMaintenanceOrderAction({}, form({ ...values, model: 'A14', customer_id: customerId })), redirect);
   assert.equal(calls.length, 2);
-  assert.ok(calls.every(({ name }) => name === 'create_maintenance_intake_v2'));
+  assert.ok(calls.every(({ name }) => name === 'create_maintenance_intake_v3'));
   assert.equal(calls[0].args.p_customer_id, null);
   assert.equal(calls[0].args.p_customer_phone, null);
   assert.equal(calls[0].args.p_quick, true);
@@ -460,4 +460,21 @@ test('recuperação da foto após recarga usa apenas OS e identidade da sessão'
   assert.ok(calls.every(({ name, args }) => name === 'recover_maintenance_photos'
     && args.p_org === org.id && args.p_actor === customerId && args.p_order === customerId));
   assert.deepEqual(refreshes, ['/manutencoes/' + customerId]);
+});
+
+test('dashboard mantém a receita e soma resultado somente das OS entregues com preço e custo no período',async()=>{
+  const make=(id,status,delivered_at,final_price,maintenance_cost)=>({id,status,delivered_at,final_price,maintenance_cost,customer_id:'c',created_at:'2026-12-01T12:00:00Z'});
+  const rows=[
+    make('a','entregue','2026-12-04T12:00:00Z',180,'65.00'),
+    make('b','entregue','2026-12-04T12:00:00Z',200,null),
+    make('c','entregue','2026-12-04T12:00:00Z',80,'100.00'),
+    make('d','entregue','2026-12-04T12:00:00Z',null,'30.00'),
+    make('e','cancelado','2026-12-04T12:00:00Z',100,0),
+    make('f','entregue','2026-11-04T12:00:00Z',200,0)
+  ];
+  const client=queryClient(table=>({error:null,data:table==='maintenance_orders'?rows:[]}));
+  const {getDashboardMetrics}=loader(boundaries(client))('src/lib/dashboard/metrics.ts');
+  const data=await getDashboardMetrics({period:'custom',start:'2026-12-01',end:'2026-12-10'});
+  assert.equal(data.financial.maintenanceRevenue,460);
+  assert.deepEqual(data.financial.maintenanceCosts,{totalCost:19500n,gross:9500n,complete:2,reported:3,pending:1});
 });

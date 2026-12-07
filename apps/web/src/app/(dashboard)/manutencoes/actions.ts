@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
+import { readMaintenanceCost } from "@/lib/maintenance/maintenance-cost";
 import { readAdditionalWarranty } from "@/lib/maintenance/additional-warranty";
 import { redirect } from "next/navigation";
 import { requireAuth } from "@/lib/auth/queries";
@@ -103,6 +104,7 @@ function formValues(formData: FormData) {
     status: String(formData.get("status") ?? ""),
     expected_delivery_date: String(formData.get("expected_delivery_date") ?? ""),
     delivered_at: String(formData.get("delivered_at") ?? ""),
+    maintenance_cost: String(formData.get("maintenance_cost") ?? ""),
     estimated_price: String(formData.get("estimated_price") ?? ""),
     final_price: String(formData.get("final_price") ?? ""),
     internal_notes: String(formData.get("internal_notes") ?? ""),
@@ -154,6 +156,7 @@ function quickFormValues(formData: FormData) {
     customer_address_action: String(formData.get("customer_address_action") ?? (address.trim() ? "set" : "preserve")),
     customer_address_customer_id: String(formData.get("customer_address_customer_id") ?? ""),
     device_model: String(formData.get("device_model") ?? ""),
+    maintenance_cost: String(formData.get("maintenance_cost") ?? ""),
     estimated_price: String(formData.get("estimated_price") ?? ""),
     reported_issue: String(formData.get("reported_issue") ?? ""),
     expected_delivery_date: String(formData.get("expected_delivery_date") ?? ""),
@@ -389,7 +392,7 @@ export async function getMaintenanceOrders(input?: {
   const supabase = await createClient();
   let query = supabase
     .from("maintenance_orders")
-    .select(MAINTENANCE_ORDER_LIST_SELECT)
+    .select(MAINTENANCE_ORDER_LIST_SELECT + ", final_price, maintenance_cost")
     .eq("organization_id", organization.id)
     .is("deleted_at", null)
     .order("created_at", { ascending: false });
@@ -456,18 +459,19 @@ async function createOrderTransaction(
   }
   let warranty: ReturnType<typeof buildWarrantyPayload>;
   let additional: ReturnType<typeof readAdditionalWarranty>;
-  try { warranty = buildWarrantyPayload(input); additional = readAdditionalWarranty(formData); }
+  let cost: ReturnType<typeof readMaintenanceCost>;
+  try { warranty = buildWarrantyPayload(input); additional = readAdditionalWarranty(formData); cost = readMaintenanceCost(formData); }
   catch (error) {
     return { error: error instanceof Error ? error.message : "Revise a garantia.", values };
   }
   const supabase = await createClient();
-  const { data: order, error } = await supabase.rpc("create_maintenance_intake_v2", {
+  const { data: order, error } = await supabase.rpc("create_maintenance_intake_v3", {
     p_organization_id: context.organization.id,
     p_request_id: values.request_id,
     p_customer_id: input.customer_mode === "existing" ? input.customer_id : null,
     p_customer_name: input.customer_name ?? null,
     p_customer_phone: input.customer_phone ?? null,
-    p_input: { ...input, ...warranty, ...additional },
+    p_input: { ...input, ...warranty, ...additional, ...cost },
     p_quick: quick
   }).maybeSingle<{ order_id: string; order_number: string }>();
   if (error || !order) {
@@ -476,7 +480,7 @@ async function createOrderTransaction(
       error: quick && error?.code === "40001"
         ? "O cliente vinculado ao telefone mudou. Confira o telefone e o endereço antes de tentar novamente."
         : isMissingRpcError(error?.code) || error?.code === "23502"
-        ? "O cadastro requer a atualização 0026 do banco. Solicite ao responsável a verificação da migration."
+        ? "O cadastro requer a atualização 0027 do banco. Solicite ao responsável a verificação da migration."
         : isCustomerPhoneConflict(error)
         ? "Este telefone já pertence a outro cadastro. Não foi possível vincular automaticamente o cliente."
         : "Não foi possível confirmar a abertura. Tente novamente neste formulário: a mesma tentativa não criará outra OS.",
@@ -542,7 +546,8 @@ export async function updateMaintenanceOrderAction(
   }
 
   let additional: ReturnType<typeof readAdditionalWarranty>;
-  try { additional = readAdditionalWarranty(formData, { keepUnchanged: true }); }
+  let cost: ReturnType<typeof readMaintenanceCost>;
+  try { additional = readAdditionalWarranty(formData, { keepUnchanged: true }); cost = readMaintenanceCost(formData, true); }
   catch (error) { return {error: error instanceof Error ? error.message : "Revise a garantia adicional.",values}; }
   const parsed = updateMaintenanceOrderSchema.safeParse(updateInput(values));
 
@@ -698,7 +703,8 @@ export async function updateMaintenanceOrderAction(
       final_price: finalPrice,
       internal_notes: parsed.data.internal_notes ?? null,
       ...warrantyPayload,
-      ...additional
+      ...additional,
+      ...cost
     })
     .eq("id", orderId)
     .eq("organization_id", organization.id)

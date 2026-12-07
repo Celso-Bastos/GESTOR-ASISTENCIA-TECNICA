@@ -33,6 +33,8 @@ export type MaintenanceOrderListItem = {
   status: MaintenanceStatus;
   expected_delivery_date: string | null;
   estimated_price: number | string | null;
+  final_price?: number | string | null;
+  maintenance_cost?: number | string | null;
   created_at: string;
   customers: MaintenanceCustomer | MaintenanceCustomer[] | null;
   devices: MaintenanceDevice | MaintenanceDevice[] | null;
@@ -51,6 +53,7 @@ export type MaintenanceOrderDetail = {
   delivered_at: string | null;
   estimated_price: number | string | null;
   final_price: number | string | null;
+  maintenance_cost: number | string | null;
   internal_notes: string | null;
   warranty_enabled: boolean;
   warranty_signed: boolean;

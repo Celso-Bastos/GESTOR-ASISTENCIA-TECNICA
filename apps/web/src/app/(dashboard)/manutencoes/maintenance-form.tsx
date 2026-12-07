@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { MaintenanceCostField } from "@/components/maintenance-cost-field";
 import { AdditionalWarrantyFields } from "@/components/additional-warranty-fields";
 import { useActionState, useState } from "react";
 import {
@@ -238,6 +239,7 @@ export function MaintenanceForm({
               <span id="final-price-help" className="text-xs font-normal text-muted">Se o valor final não for informado, será utilizado o valor estimado ao marcar como entregue.</span>
             </label>
           ) : null}
+        <MaintenanceCostField value={valueFrom(state, initialValues, "maintenance_cost")} original={mode === "create" ? undefined : initialValues?.original_maintenance_cost ?? ""} />
         </div>
 
         <label className="grid gap-2 text-sm font-medium text-body">

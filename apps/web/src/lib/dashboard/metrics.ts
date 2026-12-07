@@ -1,3 +1,4 @@
+import { summarizeMaintenanceCosts } from "@/lib/maintenance/maintenance-cost";
 import { isOpenMaintenanceStatus, type MaintenanceStatus } from "@/lib/maintenance/status";
 import {
   formatProductCategoryLabel,
@@ -48,6 +49,7 @@ type MaintenanceDashboardRow = {
   expected_delivery_date: string | null;
   delivered_at: string | null;
   final_price: number | string | null;
+  maintenance_cost?: number | string | null;
   warranty_enabled: boolean;
   warranty_signed: boolean;
   warranty_expires_at: string | null;
@@ -126,6 +128,7 @@ export type DashboardMetrics = {
   financial: {
     totalRevenue: number;
     maintenanceRevenue: number;
+    maintenanceCosts: ReturnType<typeof summarizeMaintenanceCosts>;
     salesRevenue: number;
     averageMaintenanceTicket: number;
     averageSaleTicketByRecord: number;
@@ -175,7 +178,7 @@ const SAO_PAULO_OFFSET = "-03:00";
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 const MAINTENANCE_SELECT =
-  "id, order_number, status, expected_delivery_date, delivered_at, final_price, warranty_enabled, warranty_signed, warranty_expires_at, customer_id, created_at, customers(id, name, phone, phone_normalized), devices(id, brand, model)";
+  "id, order_number, status, expected_delivery_date, delivered_at, final_price, maintenance_cost, warranty_enabled, warranty_signed, warranty_expires_at, customer_id, created_at, customers(id, name, phone, phone_normalized), devices(id, brand, model)";
 
 const OUTFLOW_SELECT =
   "id, category, custom_model_name, quantity, total_price, sold_at, product_model_templates(id, model_name)";
@@ -542,6 +545,7 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
     financial: {
       totalRevenue,
       maintenanceRevenue,
+      maintenanceCosts: summarizeMaintenanceCosts(deliveredInPeriodRows),
       salesRevenue,
       averageMaintenanceTicket: safeDivide(
         maintenanceRevenue,

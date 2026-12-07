@@ -81,7 +81,7 @@ test('action envia endereço validado em uma única RPC e usa organização da s
   await assert.rejects(f.actions.createQuickMaintenanceOrderAction({}, form({ customer_address: ' Rua Nova, 10 ', organization_id: 'forged', birth_date: '2000-01-01' })), /REDIRECT/);
   assert.equal(f.state.queries.length, 0); assert.equal(f.state.rpcs.length, 1);
   const args = f.state.rpcs[0].args;
-  assert.equal(f.state.rpcs[0].name, 'create_maintenance_intake_v2');
+  assert.equal(f.state.rpcs[0].name, 'create_maintenance_intake_v3');
   assert.equal(args.p_organization_id, org); assert.equal(args.p_quick, true);
   assert.equal(args.p_input.customer_address, 'Rua Nova, 10'); assert.equal(args.p_input.customer_address_action, 'set');
   assert.equal(Object.hasOwn(args.p_input, 'birth_date'), false); assert.equal(Object.hasOwn(args.p_input, 'final_price'), false);

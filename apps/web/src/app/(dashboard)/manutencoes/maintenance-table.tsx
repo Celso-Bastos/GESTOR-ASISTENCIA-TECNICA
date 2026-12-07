@@ -1,3 +1,4 @@
+import { formatMaintenanceCents, grossMaintenanceResult, moneyCents } from "@/lib/maintenance/maintenance-cost";
 import Link from "next/link";
 import { formatPhoneBR } from "@/lib/phone";
 import type { MaintenanceOrderListItem } from "./actions";
@@ -37,6 +38,16 @@ function formatCurrency(value: number | string | null) {
     style: "currency",
     currency: "BRL"
   }).format(Number(value));
+}
+
+function OrderCosts({order}:{order: MaintenanceOrderListItem}) {
+  const cost = moneyCents(order.maintenance_cost);
+  const gross = grossMaintenanceResult(order.final_price,order.maintenance_cost);
+  return <div className="grid gap-1 text-sm">
+    <span>Final {formatCurrency(order.final_price ?? null)}</span>
+    <span>Gasto {cost===null?"não informado":formatMaintenanceCents(cost)}</span>
+    <span className={gross!==null && gross<0?"text-danger":undefined}>Resultado {gross===null?"indisponível":formatMaintenanceCents(gross)}</span>
+  </div>;
 }
 
 export function MaintenanceTable({ orders }: MaintenanceTableProps) {
@@ -105,6 +116,7 @@ export function MaintenanceTable({ orders }: MaintenanceTableProps) {
                     </dd>
                   </div>
                 </div>
+                <div><dt className="text-xs text-subtle">Financeiro da OS</dt><dd><OrderCosts order={order} /></dd></div>
               </dl>
 
               <div className="grid gap-2">
@@ -137,6 +149,7 @@ export function MaintenanceTable({ orders }: MaintenanceTableProps) {
               <th className="px-4 py-3 font-semibold">Status</th>
               <th className="px-4 py-3 font-semibold">Previsão</th>
               <th className="px-4 py-3 font-semibold">Valor estimado</th>
+              <th className="px-4 py-3 font-semibold">Financeiro da OS</th>
               <th className="px-4 py-3 font-semibold">Criado em</th>
               <th className="px-4 py-3 font-semibold">Ações</th>
             </tr>

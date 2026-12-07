@@ -26,6 +26,7 @@ import { MaintenanceTimeline } from "../maintenance-timeline";
 import { getActiveCustomMessageTemplatesForMaintenance } from "@/lib/messages/maintenance-queries";
 import { CustomWhatsAppMessageForm } from "../../mensagens/custom-whatsapp-message-form";
 import { WhatsAppButton } from "../../mensagens/whatsapp-button";
+import { formatMaintenanceCents,grossMaintenanceResult,moneyCents } from "@/lib/maintenance/maintenance-cost";
 import { additionalWarrantyLabel } from "@/lib/maintenance/additional-warranty";
 import { DigitalWarrantyOrder } from "@/components/digital-warranty-admin";
 import { getDigitalWarrantyHistory } from "@/lib/maintenance/digital-warranty-queries";
@@ -181,6 +182,8 @@ export default async function ManutencaoDetalhePage({
   const canUseWhatsApp = Boolean(customer?.phone) && isOpenMaintenanceStatus(order.status);
   const shouldShowDeliveryToday =
     canUseWhatsApp && order.expected_delivery_date === todayISO();
+  const maintenanceCost = moneyCents(order.maintenance_cost);
+  const gross = grossMaintenanceResult(order.final_price,order.maintenance_cost);
   const warrantyStatus = getWarrantyStatus(order);
   const warrantyBlockReason = getWarrantyBlockReason(order);
   const canUseWarrantyWhatsApp = Boolean(customer?.phone) && !warrantyBlockReason;
@@ -337,6 +340,8 @@ export default async function ManutencaoDetalhePage({
             value={formatCurrency(order.estimated_price)}
           />
           <Field label="Valor final" value={formatCurrency(order.final_price)} />
+          <Field label="Valor gasto" value={maintenanceCost===null?"Não informado":formatMaintenanceCents(maintenanceCost)} />
+          <Field label="Resultado bruto da manutenção" value={gross===null ? order.final_price==null ? "Indisponível — preço final não informado" : "Indisponível — custo não informado" : gross<0 ? <span className="font-semibold text-danger">{formatMaintenanceCents(gross)}</span> : formatMaintenanceCents(gross)} />
           <Field label="Entregue em" value={formatDateTime(order.delivered_at)} />
           <Field label="Criado em" value={formatDateTime(order.created_at)} />
           <Field

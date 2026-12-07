@@ -22,7 +22,7 @@ export async function getMaintenanceOrderById(orderId: string, requestedPage = 1
   const [{ data, error }, { data: events }] = await Promise.all([supabase
     .from("maintenance_orders")
     .select(
-      "id, organization_id, customer_id, device_id, order_number, reported_issue, diagnosis, status, expected_delivery_date, delivered_at, estimated_price, final_price, internal_notes, warranty_enabled, warranty_signed, warranty_amount, warranty_unit, warranty_started_at, warranty_expires_at, warranty_notes, warranty_message_sent_at, additional_warranty_amount, additional_warranty_unit, created_at, updated_at, customers(id, name, phone, phone_normalized), devices(id, brand, model, color, storage, imei, notes)"
+      "id, organization_id, customer_id, device_id, order_number, reported_issue, diagnosis, status, expected_delivery_date, delivered_at, estimated_price, final_price, maintenance_cost, internal_notes, warranty_enabled, warranty_signed, warranty_amount, warranty_unit, warranty_started_at, warranty_expires_at, warranty_notes, warranty_message_sent_at, additional_warranty_amount, additional_warranty_unit, created_at, updated_at, customers(id, name, phone, phone_normalized), devices(id, brand, model, color, storage, imei, notes)"
     )
     .eq("id", orderId)
     .eq("organization_id", organization.id)

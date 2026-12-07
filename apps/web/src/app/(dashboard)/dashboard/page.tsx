@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ElementType } from "react";
+import { formatMaintenanceCents } from "@/lib/maintenance/maintenance-cost";
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -433,6 +434,17 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
             tone="amber"
             value={formatCurrencyBRL(metrics.financial.averageSaleTicketByRecord)}
           />
+        </div>
+      </DashboardBlock>
+
+      <DashboardBlock title="Custos e resultado bruto das manutenções" error={metrics.errors.financial}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <MetricCard label="Custos informados" icon={DollarSign} tone="slate"
+            detail={`${formatNumber(metrics.financial.maintenanceCosts.pending)} OS entregues ainda sem custo.`}
+            value={metrics.financial.maintenanceCosts.reported ? formatMaintenanceCents(metrics.financial.maintenanceCosts.totalCost) : "—"} />
+          <MetricCard label="Resultado bruto das OS com custo informado" icon={DollarSign} tone="teal"
+            detail={`${formatNumber(metrics.financial.maintenanceCosts.complete)} OS entregues com preço final e custo no período.`}
+            value={metrics.financial.maintenanceCosts.complete ? formatMaintenanceCents(metrics.financial.maintenanceCosts.gross) : "—"} />
         </div>
       </DashboardBlock>
 

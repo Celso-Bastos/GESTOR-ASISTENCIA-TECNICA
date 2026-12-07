@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { MaintenanceCostField } from "@/components/maintenance-cost-field";
 import { AdditionalWarrantyFields } from "@/components/additional-warranty-fields";
 import { useActionState, useRef, useState } from "react";
 import { normalizePhoneBR } from "@/lib/phone";
@@ -183,6 +184,7 @@ export function QuickMaintenanceForm({ requestId }: { requestId: string }) {
             />
           </label>
         </div>
+        <MaintenanceCostField compact value={valueFrom(state, "maintenance_cost")} />
 
         <label className="grid gap-2 text-sm font-medium text-body">
           Observação rápida
