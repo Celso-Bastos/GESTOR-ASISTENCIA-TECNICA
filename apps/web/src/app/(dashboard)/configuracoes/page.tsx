@@ -6,11 +6,13 @@ import { getOrganizationWarrantyDocument } from "@/lib/organization/warranty-doc
 import { canManageWarrantyDocument } from "@/lib/organization/warranty-document";
 import { buildWarrantyDocumentMessage } from "@/lib/maintenance/warranty-document-sharing";
 import { WarrantyDocumentControls } from "@/components/warranty-document-controls";
-import { WarrantyDocumentForm } from "./warranty-document-form";
+import { DigitalWarrantySettingsForm } from "@/components/digital-warranty-admin";
+import { getDigitalWarrantySettings } from "@/lib/maintenance/digital-warranty-queries";
 
 export default async function ConfiguracoesPage() {
   const organization = await requireOrganization();
   const { document, error: documentError } = await getOrganizationWarrantyDocument();
+  const { settings, error: settingsError } = await getDigitalWarrantySettings();
 
   return (
     <section className="grid gap-6">
@@ -67,7 +69,7 @@ export default async function ConfiguracoesPage() {
           <p className="text-xs text-muted">Atualizado em {new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }).format(new Date(document.updatedAt))}</p>
           <WarrantyDocumentControls key={document.updatedAt} name={document.name} message={buildWarrantyDocumentMessage({})} />
         </> : <p className="text-sm text-muted">Nenhum termo de garantia configurado.</p>}
-        {canManageWarrantyDocument(organization.role) ? <WarrantyDocumentForm hasDocument={Boolean(document)} /> : <p className="text-sm text-muted">Solicite ao owner ou admin a substituição do documento.</p>}
+        <p className="text-sm text-muted">Documento anterior disponível para consulta.</p>
       </div>
 
       <Link
@@ -76,6 +78,8 @@ export default async function ConfiguracoesPage() {
       >
         Quiosque / Tablet
       </Link>
+      {settingsError && <p role="alert">Configuração digital indisponível.</p>}
+      <DigitalWarrantySettingsForm initial={settings} editable={!settingsError && canManageWarrantyDocument(organization.role)} />
     </section>
   );
 }

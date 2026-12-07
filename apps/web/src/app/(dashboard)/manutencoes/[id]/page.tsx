@@ -26,6 +26,8 @@ import { MaintenanceTimeline } from "../maintenance-timeline";
 import { getActiveCustomMessageTemplatesForMaintenance } from "@/lib/messages/maintenance-queries";
 import { CustomWhatsAppMessageForm } from "../../mensagens/custom-whatsapp-message-form";
 import { WhatsAppButton } from "../../mensagens/whatsapp-button";
+import { DigitalWarrantyOrder } from "@/components/digital-warranty-admin";
+import { getDigitalWarrantyHistory } from "@/lib/maintenance/digital-warranty-queries";
 import { MaintenanceWarrantyDocument } from "@/components/maintenance-warranty-document";
 
 type ManutencaoDetalhePageProps = {
@@ -172,6 +174,7 @@ export default async function ManutencaoDetalhePage({
     notFound();
   }
 
+  const {history,error: warrantyError}=await getDigitalWarrantyHistory(order.id);
   const customer = getMaintenanceCustomer(order);
   const device = getMaintenanceDevice(order);
   const canUseWhatsApp = Boolean(customer?.phone) && isOpenMaintenanceStatus(order.status);
@@ -226,6 +229,7 @@ export default async function ManutencaoDetalhePage({
 
       <DevicePhotoHistory orderId={order.id} page={photoPage} eventPage={historyPage} />
 
+      <DigitalWarrantyOrder order={order.id} history={history} loadError={warrantyError} eligible={Boolean(order.warranty_enabled && ["pronto_para_entrega","entregue"].includes(order.status))} />
       <MaintenanceStatusControls
         currentStatus={order.status}
         orderId={order.id}

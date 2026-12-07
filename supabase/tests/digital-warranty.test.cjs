@@ -1,0 +1,80 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const {join}=require('node:path');
+const {randomUUID}=require('node:crypto');
+const {PGlite}=require('@electric-sql/pglite');
+const migration=name=>readFileSync(join(__dirname,'../migrations',name),'utf8');
+test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',async()=>{
+ const db=new PGlite();
+ const org=randomUUID(),other=randomUUID(),actor=randomUUID(),outsider=randomUUID(),order=randomUUID(),customer=randomUUID(),device=randomUUID();
+ const q=(sql,args)=>db.query(sql,args);
+ try {
+  await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+    create schema auth; create table auth.users(id uuid primary key,email text,raw_app_meta_data jsonb);
+    create function auth.uid() returns uuid language sql as $$ select null::uuid $$;
+    create schema storage;
+    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+    create table storage.objects(name text,bucket_id text,metadata jsonb);
+    alter table storage.objects enable row level security;
+    grant usage on schema storage to authenticated,anon;
+    grant select on storage.objects to authenticated,anon;
+    create policy test_open on storage.objects for select using (true);`);
+  await db.exec(migration('0001_initial_schema.sql').replace('create extension if not exists pgcrypto;',''));
+  for(const file of ['0004_add_warranty_to_maintenance_orders.sql','0012_account_requests.sql','0013_account_request_password_signup.sql','0024_maintenance_device_photos.sql','0025_digital_warranty.sql']) await db.exec(migration(file));
+  await q("insert into auth.users(id) values($1),($2)",[actor,outsider]);
+  await q("insert into organizations(id,name,slug) values($1,'Loja','loja'),($2,'Outra','outra')",[org,other]);
+  await q("insert into organization_members(organization_id,user_id,role) values($1,$2,'employee'),($3,$4,'owner')",[org,actor,other,outsider]);
+  await q("insert into customers(id,organization_id,name,phone,phone_normalized) values($1,$2,'Cliente','11999999999','11999999999')",[customer,org]);
+  await q("insert into devices(id,organization_id,customer_id,model) values($1,$2,$3,'Modelo')",[device,org,customer]);
+  await q("insert into maintenance_orders(id,organization_id,customer_id,device_id,order_number,reported_issue,warranty_enabled,status) values($1,$2,$3,$4,'OS','Relato',false,'pronto_para_entrega')",[order,org,customer,device]);
+  await q("insert into digital_warranty_settings(organization_id,details) values($1,'{}')",[org]);
+  await db.exec("grant select,update on organization_members,maintenance_orders,customers,devices,maintenance_events to service_role;");
+  await db.exec("set role service_role");
+  await q("select save_digital_warranty_settings($1,$2,$3)",[other,outsider,{trade:"Outra"}]);
+  await assert.rejects(q("select save_digital_warranty_settings($1,$2,$3)",[org,outsider,{}]),/Acesso negado/);
+  await db.exec("reset role");
+  const source=async()=> (await q("select digital_warranty_source($1,$2) as s",[org,order])).rows[0].s;
+  const prepare=async(hash,who=actor)=> (await q("select prepare_digital_warranty($1,$2,$3,$4,$5,$6) as id",[org,order,who,hash,await source(),{title:'Aceito'}])).rows[0].id;
+  const strokes=JSON.stringify([[[10,10],[80,80]]]);
+  const sign=async(hash,copy='e'.repeat(64),name='Cliente')=>(await q("select sign_digital_warranty($1,$2,$3,$4) as id",[hash,copy,name,strokes])).rows[0].id;
+  const a='a'.repeat(64), b='b'.repeat(64), c='c'.repeat(64), d='d'.repeat(64);
+  assert.equal((await source()).customer,'Cliente');
+  await assert.rejects(prepare(a,outsider),/Acesso negado/);
+  await prepare(a);
+  await prepare(b);
+  assert.equal(await sign(a),null);
+  await q("update digital_warranty_settings set revision=gen_random_uuid() where organization_id=$1",[org]);
+  assert.equal(await sign(b),null);
+  const id=await prepare(c);
+  await db.exec("set role service_role");
+  assert.equal(await sign(c),id);
+  assert.equal(await sign(c),id);
+  await db.exec("reset role");
+  assert.equal(await sign(c,'f'.repeat(64)),null);
+  assert.equal(await sign(c,'e'.repeat(64),'Outro nome'),null);
+  await prepare(d);
+  await q("update digital_warranty_requests set revoked_at=now() where token_hash=$1",[d]);
+  const expired="9".repeat(64);
+  await q("insert into digital_warranty_requests(organization_id,order_id,prepared_by,token_hash,source,document,expires_at) values($1,$2,$3,$4,$5,$6,now()-interval '1 second')",[org,order,actor,expired,await source(),{}]);
+  assert.equal(await sign(expired),null);
+  await assert.rejects(q("select save_digital_warranty_settings($1,$2,$3)",[org,actor,{}]),/Acesso negado/);
+  assert.equal((await q("select document->>'title' as title, signed_at is not null as signed from digital_warranty_requests where id=$1",[id])).rows[0].title,'Aceito');
+  await assert.rejects(q("update digital_warranty_requests set document='{}' where id=$1",[id]),/imutável/);
+  await assert.rejects(q("update digital_warranty_requests set signer='Outro' where id=$1",[id]),/imutável/);
+  assert.equal((await q("select public from storage.buckets where id='signed-warranty'")).rows[0].public,false);
+  await db.exec("grant select on maintenance_orders to authenticated;");
+  await q("insert into storage.objects values('a.pdf','signed-warranty','{}')");
+  for(const role of ['anon','authenticated']) {
+   await db.exec('set role '+role);
+   assert.equal((await q("select * from storage.objects where bucket_id='signed-warranty'")).rows.length,0);
+   await assert.rejects(q("select * from digital_warranty_requests"),/permission denied/);
+   await assert.rejects(sign(c),/permission denied/);
+   await db.exec('reset role');
+  }
+  for(let i=0;i<42;i++){
+   const {rows}=await q("select allow_digital_warranty_request(5) as allowed");
+   assert.equal(rows[0].allowed,i<40);
+  }
+ }finally{await db.close();}
+});

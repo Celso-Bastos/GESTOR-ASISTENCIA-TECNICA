@@ -299,12 +299,13 @@ test('Configurações mostra documento/estado vazio; formulário de substituiç�
       '@/lib/organization/queries': { requireOrganization: async () => ({ id: org, name: 'Loja', role }) },
       '@/lib/organization/warranty-document-queries': { getOrganizationWarrantyDocument: async () => ({ document: current }) },
       '@/components/warranty-document-controls': { WarrantyDocumentControls: () => React.createElement('p', null, 'Controles do PDF') },
-      './warranty-document-form': { WarrantyDocumentForm: ({ hasDocument }) => React.createElement('p', null, hasDocument ? 'Substituir documento' : 'Adicionar documento') },
+      '@/lib/maintenance/digital-warranty-queries': { getDigitalWarrantySettings: async () => ({ settings: {} }) },
+      '@/components/digital-warranty-admin': { DigitalWarrantySettingsForm: ({ editable }) => React.createElement('p', null, editable ? 'Salvar configurações digitais' : 'Consulta') },
       './service-city-form': { ServiceCityForm: () => null }, './site-form': { OrganizationSiteForm: () => null }
     });
     const html = renderToStaticMarkup(await load('src/app/(dashboard)/configuracoes/page.tsx').default());
     assert.match(html, /Termo de garantia/);
     assert.match(html, current ? /termo.pdf/ : /Nenhum termo de garantia configurado/);
-    assert.equal(html.includes(current ? 'Substituir documento' : 'Adicionar documento'), role !== 'employee');
+    assert.equal(html.includes('Salvar configurações digitais'), role !== 'employee');
   }
 });

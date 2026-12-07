@@ -56,6 +56,9 @@ function redirectWithCookies(
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (pathname === "/assinar-garantia" || pathname === "/api/garantia-digital") return NextResponse.next({headers:{
+    "Cache-Control":"no-store", "Referrer-Policy":"no-referrer", "X-Robots-Tag":"noindex, nofollow", "X-Frame-Options":"DENY"
+  }});
   const { response, supabase, user } = await updateSession(request);
   const isServerAction = isServerActionRequest(request);
 
