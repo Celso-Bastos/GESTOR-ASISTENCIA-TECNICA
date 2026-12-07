@@ -92,7 +92,7 @@ test('actions usam uma RPC e preservam tentativa e organizacao em reenvios', asy
     await assert.rejects(actions.createMaintenanceOrderAction({}, form({ request_id: requestId, model: 'A14', reported_issue: 'Nao carrega', ...extra })), /REDIRECT/);
   }
   assert.equal(calls.length, 5);
-  assert.ok(calls.every(call => call.name === 'create_maintenance_intake' && call.args.p_request_id === requestId && call.args.p_organization_id === org.id));
+  assert.ok(calls.every(call => call.name === 'create_maintenance_intake_v2' && call.args.p_request_id === requestId && call.args.p_organization_id === org.id));
   assert.equal(calls[0].args.p_customer_phone, null);
   assert.equal(calls[3].args.p_customer_id, customerId);
   assert.equal(calls[4].args.p_customer_id, null);
@@ -133,7 +133,7 @@ test('migration ausente gera orientacao e mantem o identificador de tentativa', 
   const client = { rpc() { return { maybeSingle: async () => ({ data: null, error: { code: 'PGRST202' } }) }; } };
   const actions = loader(boundaries(client))('src/app/(dashboard)/manutencoes/actions.ts');
   const result = await actions.createQuickMaintenanceOrderAction({}, form({ request_id: requestId, device_model: 'A14', reported_issue: 'Nao carrega' }));
-  assert.match(result.error, /0009 e 0010/);
+  assert.match(result.error, /0026/);
   assert.equal(result.values.request_id, requestId);
 });
 
@@ -249,7 +249,7 @@ test('criação normal e rápida podem abrir as fotos só depois de salvar a OS'
   await assert.rejects(actions.createQuickMaintenanceOrderAction({}, form({ ...values, device_model: 'A14' })), redirect);
   await assert.rejects(actions.createMaintenanceOrderAction({}, form({ ...values, model: 'A14', customer_id: customerId })), redirect);
   assert.equal(calls.length, 2);
-  assert.ok(calls.every(({ name }) => name === 'create_maintenance_intake'));
+  assert.ok(calls.every(({ name }) => name === 'create_maintenance_intake_v2'));
   assert.equal(calls[0].args.p_customer_id, null);
   assert.equal(calls[0].args.p_customer_phone, null);
   assert.equal(calls[0].args.p_quick, true);

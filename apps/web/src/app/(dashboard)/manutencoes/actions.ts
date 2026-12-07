@@ -461,7 +461,7 @@ async function createOrderTransaction(
     return { error: error instanceof Error ? error.message : "Revise a garantia.", values };
   }
   const supabase = await createClient();
-  const { data: order, error } = await supabase.rpc("create_maintenance_intake", {
+  const { data: order, error } = await supabase.rpc("create_maintenance_intake_v2", {
     p_organization_id: context.organization.id,
     p_request_id: values.request_id,
     p_customer_id: input.customer_mode === "existing" ? input.customer_id : null,
@@ -476,7 +476,7 @@ async function createOrderTransaction(
       error: quick && error?.code === "40001"
         ? "O cliente vinculado ao telefone mudou. Confira o telefone e o endereço antes de tentar novamente."
         : isMissingRpcError(error?.code) || error?.code === "23502"
-        ? "O banco precisa da atualização da Fase 14A. Solicite ao responsável a aplicação das migrations 0009 e 0010."
+        ? "O cadastro requer a atualização 0026 do banco. Solicite ao responsável a verificação da migration."
         : isCustomerPhoneConflict(error)
         ? "Este telefone já pertence a outro cadastro. Não foi possível vincular automaticamente o cliente."
         : "Não foi possível confirmar a abertura. Tente novamente neste formulário: a mesma tentativa não criará outra OS.",

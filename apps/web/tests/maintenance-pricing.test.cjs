@@ -108,7 +108,7 @@ test('rápida envia estimado pela RPC existente e nunca preenche final na criaç
     const f = fixture();
     await assert.rejects(f.actions.createQuickMaintenanceOrderAction({}, quick({ estimated_price: input, organization_id: 'forged', final_price: '999' })), /REDIRECT/);
     assert.equal(f.state.order.estimated_price, expected); assert.equal(f.state.order.final_price, null);
-    const call = f.state.rpcs[0]; assert.equal(call.name, 'create_maintenance_intake'); assert.equal(call.args.p_quick, true);
+    const call = f.state.rpcs[0]; assert.equal(call.name, 'create_maintenance_intake_v2'); assert.equal(call.args.p_quick, true);
     assert.equal(call.args.p_organization_id, organizationId); assert.equal(call.args.p_customer_name, null); assert.equal(call.args.p_customer_phone, null);
     assert.equal(Object.hasOwn(call.args.p_input, 'final_price'), false);
   }

@@ -69,11 +69,11 @@ test('migrations e RPC de abertura no PostgreSQL, com RLS e rollback', async t =
       await db.exec(sql('0011_restore_archived_customer_on_intake.sql'));
       assert.deepEqual((await indexes()).rows, before);
     });
-    await t.test('parametros, retorno e grant correspondem ao contrato da action', async () => {
+    await t.test('RPC antiga mantém parâmetros e retorno do contrato versionado', async () => {
       const rows = (await db.query("select proargnames, pg_get_function_result(oid) as result from pg_proc where oid=to_regprocedure($1)", [signature])).rows;
       assert.equal(rows.length, 1);
       const action = readFileSync(path.join(root, 'apps/web/src/app/(dashboard)/manutencoes/actions.ts'), 'utf8');
-      const call = action.match(/\.rpc\("create_maintenance_intake", \{([\s\S]*?)\}\)\.maybeSingle/)[1];
+      const call = action.match(/\.rpc\("create_maintenance_intake_v2", \{([\s\S]*?)\}\)\.maybeSingle/)[1];
       const names = [...call.matchAll(/\b(p_\w+):/g)].map(match => match[1]);
       assert.deepEqual(rows[0].proargnames.slice(0, 7).sort(), names.sort());
       assert.equal(rows[0].result, 'TABLE(order_id uuid, order_number text)');

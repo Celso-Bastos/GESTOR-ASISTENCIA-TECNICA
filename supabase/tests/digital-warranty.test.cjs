@@ -79,7 +79,10 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
    assert.equal(rows[0].allowed,i<40);
   }
 
+  const intakeDefinition=async()=> (await q("select pg_get_functiondef('public.create_maintenance_intake(uuid,uuid,uuid,text,text,jsonb,boolean)'::regprocedure) as body")).rows[0].body;
+  const before=await intakeDefinition();
   await db.exec(migration('0026_additional_warranty_by_order.sql'));
+  assert.equal(await intakeDefinition(),before);
   assert.equal((await source()).additionalAmount,null);
   const newTerm=async(hash,version=2)=>(await q(
     "select prepare_digital_warranty($1,$2,$3,$4,$5,$6) as id",[org,order,actor,hash,await source(),{version}]
@@ -97,8 +100,30 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
   await db.exec("grant select,insert,update on customers,devices,maintenance_orders,maintenance_events to authenticated;");
   await q("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
   await db.exec("set role authenticated;");
-  const opened=await q("select * from create_maintenance_intake($1,$2,null,null,null,$3,true)",
-    [org,randomUUID(),{device:{model:'Modelo rápido'},reported_issue:'Reparo',additional_warranty_amount:30,additional_warranty_unit:'days'}]);
+  const payload={device:{model:'Modelo rápido'},reported_issue:'Reparo'};
+  const open=(version,key,extra={})=>q(
+    `select * from create_maintenance_intake${version===2?'_v2':''}($1,$2,null,null,null,$3,true)`,
+    [org,key,{...payload,...extra}]
+  );
+  const fields={additional_warranty_amount:30,additional_warranty_unit:'days'};
+  const v2First=randomUUID();
+  const opened=await open(2,v2First,fields);
+  assert.deepEqual((await open(1,v2First)).rows,opened.rows);
+  assert.deepEqual((await open(2,v2First,{...fields,additional_warranty_amount:2})).rows,opened.rows);
+  const legacyFirst=randomUUID();
+  const legacy=await open(1,legacyFirst);
+  assert.deepEqual((await open(2,legacyFirst,fields)).rows,legacy.rows);
+  const zeroKey=randomUUID();
+  const zero=await open(2,zeroKey,{additional_warranty_amount:0,additional_warranty_unit:'months'});
+  assert.deepEqual((await open(2,zeroKey,fields)).rows,zero.rows);
+  const rollbackKey=randomUUID();
+  await assert.rejects(open(2,rollbackKey,{...fields,additional_warranty_amount:-1}),/maintenance_additional_warranty_valid/);
+  assert.equal((await q("select id from maintenance_orders where intake_request_id=$1",[rollbackKey])).rows.length,0);
+  await open(2,rollbackKey,fields);
+  assert.equal((await q("select additional_warranty_amount from maintenance_orders where id=$1",[legacy.rows[0].order_id])).rows[0].additional_warranty_amount,null);
+  assert.equal((await q("select additional_warranty_amount from maintenance_orders where id=$1",[zero.rows[0].order_id])).rows[0].additional_warranty_amount,0);
+  const lock=(await q("select pg_get_functiondef('public.create_maintenance_intake_v2(uuid,uuid,uuid,text,text,jsonb,boolean)'::regprocedure) as body")).rows[0].body;
+  assert.ok(lock.indexOf('pg_advisory_xact_lock') < lock.indexOf('mo.intake_request_id'));
   await db.exec("reset role;");
   assert.deepEqual((await q("select additional_warranty_amount,additional_warranty_unit from maintenance_orders where id=$1",[opened.rows[0].order_id])).rows[0],
     {additional_warranty_amount:30,additional_warranty_unit:'days'});
