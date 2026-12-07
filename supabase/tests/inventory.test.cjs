@@ -271,6 +271,32 @@ test('Estoque completo: migration real, transações, auditoria e isolamento', a
       await assert.rejects(q('select * from inventory_movements'), /permission denied/);
       await assert.rejects(move('entry',1), /permission denied/);
     });
+
+    await t.test('sold_at preserva a data civil e editar só a data não movimenta o estoque', async () => {
+      await login();
+      await db.exec('begin');
+      try {
+        await move('entry',5);
+        const dates=['2026-12-07','2027-01-01','2026-12-31','2027-02-28','2028-02-29'];
+        const ids=[];
+        for (const date of dates) {
+          const {rows:[row]}=await q("insert into product_outflows(organization_id,category,model_template_id,quantity,unit_price,total_price,sold_at) values($1,'case',$2,1,15,15,$3) returning id,sold_at::text",[org,model,date]);
+          assert.equal(row.sold_at,date);
+          ids.push(row.id);
+        }
+        const list=async (start,end)=>(await q("select sold_at::text from product_outflows where id=any($1::uuid[]) and sold_at between $2 and $3 order by sold_at desc",[ids,start,end])).rows.map(row=>row.sold_at);
+        assert.deepEqual(await list('2026-12-07','2026-12-07'),['2026-12-07']);
+        assert.deepEqual(await list('2026-12-07','2027-01-01'),['2027-01-01','2026-12-31','2026-12-07']);
+        const before=await movements();
+        const balance=await stock();
+        const {rows:[edited]}=await q("update product_outflows set sold_at='2027-02-27' where id=$1 returning sold_at::text,quantity,total_price",[ids[0]]);
+        assert.deepEqual([edited.sold_at,edited.quantity,Number(edited.total_price)],['2027-02-27',1,15]);
+        assert.deepEqual(await list('2027-02-27','2027-02-27'),['2027-02-27']);
+        assert.equal(await stock(),balance);
+        assert.deepEqual(await movements(),before);
+        await assert.rejects(q("select '2027-02-29'::date"), error=>error.code==='22008');
+      } finally { await db.exec('rollback'); }
+    });
   } finally {
     await db.close();
     assert.equal(path.dirname(directory), path.resolve(tmpdir()));

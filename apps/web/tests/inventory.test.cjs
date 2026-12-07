@@ -1158,3 +1158,29 @@ test('busca no recebimento filtra a exibição e mantém as quantidades e o envi
   assert.equal(calls.length, 1);
   assert.equal(writes, 1);
 });
+
+test('data civil das saídas mantém o dia em UTC e fusos positivos e negativos', () => {
+  const load = loader(boundaries({}));
+  const { ProductOutflowTable } = load('src/app/(dashboard)/saidas/product-outflow-table.tsx');
+  const { createProductOutflowSchema, outflowReportFilterSchema } = load('src/lib/validations/product.schema.ts');
+  const dates = ['2026-12-07','2027-01-01','2026-12-31','2027-02-28','2028-02-29'];
+  const expected = ['07/12/2026','01/01/2027','31/12/2026','28/02/2027','29/02/2028'];
+  const oldTZ = process.env.TZ;
+  try {
+    for (const tz of ['UTC','America/Fortaleza','America/Los_Angeles','Pacific/Auckland']) {
+      process.env.TZ = tz;
+      for (let i=0;i<dates.length;i++) {
+        const data={category:'case',model_template_id:model,quantity:'2',unit_price:'15',sold_at:dates[i]};
+        assert.equal(createProductOutflowSchema.parse(data).sold_at,dates[i]);
+        const html=renderToStaticMarkup(React.createElement(ProductOutflowTable,{outflows:[{...data,id:model,total_price:30}]}));
+        assert.equal(html.split(expected[i]).length - 1,2,tz);
+      }
+      assert.equal(createProductOutflowSchema.safeParse({category:'case',model_template_id:model,quantity:'2',unit_price:'15',sold_at:'2027-02-29'}).success,false);
+      assert.equal(outflowReportFilterSchema.safeParse({start:'2027-02-29'}).success,false);
+      assert.deepEqual(outflowReportFilterSchema.parse({start:'2026-12-07',end:'2026-12-07'}).start,'2026-12-07');
+    }
+  } finally {
+    if (oldTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = oldTZ;
+  }
+});

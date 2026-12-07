@@ -1,3 +1,4 @@
+import { isValidCivilDate } from "@/lib/civil-date";
 import { z } from "zod";
 import {
   parseCurrencyInput,
@@ -43,8 +44,7 @@ const requiredDate = z
   .string()
   .trim()
   .min(1, "Informe a data da venda.")
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Informe uma data valida.")
-  .refine((value) => !Number.isNaN(new Date(`${value}T00:00:00`).getTime()), {
+  .refine(isValidCivilDate, {
     message: "Informe uma data valida."
   });
 
@@ -53,7 +53,7 @@ const optionalDate = z
   .trim()
   .optional()
   .transform((value) => value || undefined)
-  .refine((value) => !value || /^\d{4}-\d{2}-\d{2}$/.test(value), {
+  .refine((value) => !value || isValidCivilDate(value), {
     message: "Informe uma data valida."
   });
 

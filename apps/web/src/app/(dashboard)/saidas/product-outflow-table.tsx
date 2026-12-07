@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { formatDateBR } from "@/lib/products/format";
+import { formatCivilDateBR } from "@/lib/civil-date";
 import {
   deleteProductOutflowAction,
   type ProductOutflow
@@ -47,7 +47,7 @@ export function ProductOutflowTable({ outflows }: ProductOutflowTableProps) {
                   {getOutflowModel(outflow)}
                 </h2>
                 <p className="mt-1 text-sm text-muted">
-                  {formatDateBR(outflow.sold_at)}
+                  {formatCivilDateBR(outflow.sold_at)}
                 </p>
               </div>
               <ProductCategoryBadge category={outflow.category} />
@@ -114,7 +114,7 @@ export function ProductOutflowTable({ outflows }: ProductOutflowTableProps) {
               {outflows.map((outflow) => (
                 <tr key={outflow.id}>
                   <td className="px-4 py-3 text-body">
-                    {formatDateBR(outflow.sold_at)}
+                    {formatCivilDateBR(outflow.sold_at)}
                   </td>
                   <td className="px-4 py-3">
                     <ProductCategoryBadge category={outflow.category} />

@@ -1,3 +1,4 @@
+import { formatCivilDateBR } from "@/lib/civil-date";
 import Link from "next/link";
 import type { ElementType } from "react";
 import { formatMaintenanceCents } from "@/lib/maintenance/maintenance-cost";
@@ -21,8 +22,7 @@ import {
   type DashboardProductRow
 } from "@/lib/dashboard/metrics";
 import {
-  formatCurrencyBRL,
-  formatDateBR
+  formatCurrencyBRL
 } from "@/lib/products/format";
 import { maintenanceStatusLabels } from "@/lib/maintenance/status";
 
@@ -302,8 +302,8 @@ function AlertList({
               </p>
               <p className="text-xs text-subtle">
                 {dateKind === "delivery"
-                  ? `Previsao: ${formatDateBR(order.expectedDeliveryDate)}`
-                  : `Garantia: ${formatDateBR(order.warrantyExpiresAt)}`}
+                  ? `Previsao: ${formatCivilDateBR(order.expectedDeliveryDate)}`
+                  : `Garantia: ${formatCivilDateBR(order.warrantyExpiresAt)}`}
               </p>
             </Link>
           ))}
@@ -387,7 +387,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
 
       <div className="rounded-md border border-indigo-line bg-indigo-soft px-4 py-3 text-sm text-indigo-strong">
         Periodo analisado: <strong>{metrics.range.label}</strong> (
-        {formatDateBR(metrics.range.start)} a {formatDateBR(metrics.range.end)}).
+        {formatCivilDateBR(metrics.range.start)} a {formatCivilDateBR(metrics.range.end)}).
         Os valores abaixo representam receita/faturamento, nao lucro real.
       </div>
 

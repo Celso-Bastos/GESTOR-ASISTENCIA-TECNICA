@@ -88,17 +88,6 @@ export function parseCurrencyInput(value: string | number | null | undefined) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-export function formatDateBR(value: string | null | undefined) {
-  if (!value) {
-    return "";
-  }
-
-  return new Intl.DateTimeFormat("pt-BR", {
-    dateStyle: "short",
-    timeZone: "America/Sao_Paulo"
-  }).format(new Date(`${value}T00:00:00`));
-}
-
 export function currentMonthRange() {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Sao_Paulo",
