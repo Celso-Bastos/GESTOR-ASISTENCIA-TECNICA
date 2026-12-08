@@ -205,6 +205,7 @@ export const createMaintenanceOrderSchema = z.object({
 }).and(warrantySchema);
 
 export const createQuickMaintenanceOrderSchema = z.object({
+  customer_id: z.uuid("Selecione um cliente válido.").optional().or(z.literal("")),
   customer_name: optionalQuickCustomerName,
   phone: optionalQuickPhone,
   customer_address: customerAddressSchema,

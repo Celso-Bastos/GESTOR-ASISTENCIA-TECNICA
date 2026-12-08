@@ -145,16 +145,18 @@ function createInput(values: Record<string, string>) {
 }
 
 function quickFormValues(formData: FormData) {
-  const address = String(formData.get("customer_address") ?? "");
+  const customerId = String(formData.get("customer_id") ?? "").trim();
+  const address = customerId ? "" : String(formData.get("customer_address") ?? "");
   return {
     additional_warranty_amount: String(formData.get("additional_warranty_amount") ?? ""),
     additional_warranty_unit: String(formData.get("additional_warranty_unit") ?? ""),
     request_id: String(formData.get("request_id") ?? ""),
-    customer_name: String(formData.get("customer_name") ?? ""),
-    phone: String(formData.get("phone") ?? ""),
+    customer_id: customerId,
+    customer_name: customerId ? "" : String(formData.get("customer_name") ?? ""),
+    phone: customerId ? "" : String(formData.get("phone") ?? ""),
     customer_address: address,
-    customer_address_action: String(formData.get("customer_address_action") ?? (address.trim() ? "set" : "preserve")),
-    customer_address_customer_id: String(formData.get("customer_address_customer_id") ?? ""),
+    customer_address_action: customerId ? "preserve" : String(formData.get("customer_address_action") ?? (address.trim() ? "set" : "preserve")),
+    customer_address_customer_id: customerId ? "" : String(formData.get("customer_address_customer_id") ?? ""),
     device_model: String(formData.get("device_model") ?? ""),
     maintenance_cost: String(formData.get("maintenance_cost") ?? ""),
     estimated_price: String(formData.get("estimated_price") ?? ""),
@@ -492,7 +494,8 @@ export async function createQuickMaintenanceOrderAction(
   const parsed = createQuickMaintenanceOrderSchema.safeParse(values);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Revise os dados da manutenção rápida.", values };
   return createOrderTransaction(context, values, {
-    customer_mode: "new",
+    customer_mode: parsed.data.customer_id ? "existing" : "new",
+    customer_id: parsed.data.customer_id || undefined,
     customer_name: parsed.data.customer_name,
     customer_phone: parsed.data.phone,
     ...(parsed.data.customer_address_action === "preserve" ? {} : {
@@ -503,7 +506,7 @@ export async function createQuickMaintenanceOrderAction(
     device: { model: parsed.data.device_model, brand: undefined, color: undefined, storage: undefined, imei: undefined, notes: undefined },
     reported_issue: parsed.data.reported_issue,
     expected_delivery_date: parsed.data.expected_delivery_date,
-    internal_notes: [parsed.data.quick_notes, !parsed.data.customer_name && !parsed.data.phone
+    internal_notes: [parsed.data.quick_notes, !parsed.data.customer_id && !parsed.data.customer_name && !parsed.data.phone
       ? "Criada sem dados de cliente. Completar cadastro posteriormente." : ""].filter(Boolean).join("\n\n"),
     estimated_price: parsed.data.estimated_price,
     warranty_enabled: false,

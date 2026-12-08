@@ -81,3 +81,12 @@ A etapa acrescentou uma regressão em `apps/web/tests/fase-14a.test.cjs`. Ela re
 No Edge em largura móvel, um teste sintético renderizou o formulário real de Manutenção com o seletor real e simulou as ações externas. Confirmou foco ao abrir e cancelar, ausência de rolagem horizontal, retenção dos campos após cancelamento, erro de cadastro com o painel aberto, seleção automática após sucesso e envio da OS somente pela confirmação normal. A garantia foi conferida nos campos de garantia adicional e o valor final pertence ao formulário de edição. A suíte terminou com **188 testes web e 90 testes SQL em PGlite**. O caso SQL de dez OS com o mesmo cliente foi reexecutado. Lint, tipos, build e verificação do diff passaram.
 
 O status final mantém as duas alterações desta etapa e os itens não rastreados preexistentes. A homologação autenticada em dispositivo físico e o ensaio em duas sessões simultâneas seguem pendentes. Os riscos residuais registrados acima continuam aplicáveis. Para homologar, siga o roteiro existente, incluindo cadastro/cancelamento com aparelho e defeito preenchidos, três OS para o mesmo cliente, regressão em Vendas, smartphone e tentativa de vínculo entre organizações.
+
+
+## Cadastro compartilhado na Manutenção Rápida
+
+Na base `c9f4db8`, a rota `/manutencoes/rapida` passou a usar o mesmo seletor e painel de Vendas e da criação normal de OS. O operador pode selecionar um cadastro ou criar um novo sem sair da tela. A seleção vincula a OS pelo ID confirmado e guarda temporariamente os dados avulsos digitados, disponíveis de novo ao remover a seleção. Com o cadastro selecionado, a ação ignora campos avulsos, inclusive endereço, e preserva o cadastro do cliente.
+
+O caminho legado de nome, telefone, endereço e atendimento sem identificação permanece disponível quando o operador segue sem seleção. A RPC atual valida que o cliente está ativo e pertence à organização autorizada. A consulta de endereço do fluxo avulso mantém suas regras. A atualização dispensa migration.
+
+Para homologar, preencha aparelho e defeito, cadastre um cliente pelo painel e confira o vínculo ao salvar a OS. Repita usando um cliente existente. Remova a seleção para conferir os dados avulsos e salve um atendimento sem identificar o cliente. Confira no celular e verifique que vendas e a criação normal continuam usando o mesmo painel.

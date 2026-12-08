@@ -143,9 +143,10 @@ function QuickCustomerDialog({ initialName, onClose, onChoose }: {
   );
 }
 
-export function CustomerPicker({ initialCustomer = null, required = false }: {
+export function CustomerPicker({ initialCustomer = null, required = false, onSelectionChange }: {
   initialCustomer?: CustomerPickerOption | null;
   required?: boolean;
+  onSelectionChange?: (customer: CustomerPickerOption | null) => void;
 }) {
   const [selected, setSelected] = useState(initialCustomer);
   const [searching, setSearching] = useState(!initialCustomer);
@@ -160,6 +161,7 @@ export function CustomerPicker({ initialCustomer = null, required = false }: {
 
   function choose(customer: CustomerPickerOption) {
     setSelected(customer);
+    onSelectionChange?.(customer);
     setSearching(false);
     setTerm("");
     setPage(0);
@@ -210,6 +212,7 @@ export function CustomerPicker({ initialCustomer = null, required = false }: {
         {selected && searching && <button type="button" className={buttonClass} onClick={() => choose(selected)}>Manter cliente</button>}
         {!required && selected && <button type="button" className={buttonClass} onClick={() => {
           setSelected(null);
+          onSelectionChange?.(null);
           openSearch();
         }}>Remover seleção</button>}
         <button type="button" className={buttonClass} onClick={event => {

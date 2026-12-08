@@ -75,7 +75,8 @@ test('formulários anunciam erro e envio sem mudar os campos ou habilitar novo e
     'next/link': Link,
     react: { ...React, useActionState: () => [{ error: 'Falha simulada', values: {} }, () => {}, true] },
     '@/lib/auth/actions': { loginAction() {} },
-    '../actions': { createQuickMaintenanceOrderAction() {} }
+    '../actions': { createQuickMaintenanceOrderAction() {} },
+    '@/app/(dashboard)/clientes/actions': {}
   });
   for (const [file, name, props, field] of [
     ['src/app/(auth)/login/login-form.tsx', 'LoginForm', {}, 'email'],

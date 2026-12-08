@@ -573,3 +573,35 @@ test('nova manutenção renderiza o cadastro rápido compartilhado e envia o cli
   assert.equal(args.p_input.additional_warranty_unit, 'days');
   assert.equal(args.p_input.internal_notes, 'Aguardar autorização');
 });
+
+test('Manutenção Rápida vincula pelo ID confirmado e preserva o atendimento sem cliente', async () => {
+  const calls = [];
+  const client = { rpc(name, args) {
+    calls.push({ name, args });
+    return { maybeSingle: async () => ({ data: { order_id: 'rapida' }, error: null }) };
+  } };
+  const load = loader(boundaries(client));
+  const { QuickMaintenanceForm } = load('src/app/(dashboard)/manutencoes/rapida/quick-maintenance-form.tsx');
+  const html = renderToStaticMarkup(React.createElement(QuickMaintenanceForm, { requestId }));
+  assert.match(html, /Novo cliente/);
+  assert.match(html, /name="customer_id" value=""/);
+  assert.match(html, /name="phone"/);
+
+  const { createQuickMaintenanceOrderAction } = load('src/app/(dashboard)/manutencoes/actions.ts');
+  const input = { request_id: requestId, device_model: 'A14', reported_issue: 'Sem imagem', quick_notes: 'Observação' };
+  const selected = { customer_id: customerId, customer_name: 'Outro', phone: 'invalid',
+    customer_address: 'Outro endereço', customer_address_action: 'clear', customer_address_customer_id: 'invalid' };
+  await assert.rejects(createQuickMaintenanceOrderAction({}, form({ ...input, ...selected })), /REDIRECT/);
+  await assert.rejects(createQuickMaintenanceOrderAction({}, form(input)), /REDIRECT/);
+  assert.match((await createQuickMaintenanceOrderAction({}, form({ ...input, customer_id: 'invalid' }))).error, /cliente válido/);
+  assert.equal(calls.length, 2);
+  const linked = calls[0].args;
+  assert.equal(linked.p_customer_id, customerId);
+  assert.equal(linked.p_customer_name, null);
+  assert.equal(linked.p_customer_phone, null);
+  assert.equal(linked.p_input.customer_address_action, undefined);
+  assert.equal(linked.p_input.internal_notes, input.quick_notes);
+  assert.equal(linked.p_quick, true);
+  assert.equal(calls[1].args.p_customer_id, null);
+  assert.match(calls[1].args.p_input.internal_notes, /Criada sem dados de cliente/);
+});

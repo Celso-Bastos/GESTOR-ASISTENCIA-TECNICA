@@ -175,6 +175,15 @@ test('migrations e RPC de abertura no PostgreSQL, com RLS e rollback', async t =
       assert.match(row.order_number, /^OS-\d+$/); assert.equal((await details(row.order_id)).customer_id, existingCustomer);
     });
 
+
+    await t.test('rápida aceita cliente selecionado e mantém cadastro e consentimento', async () => {
+      const before = await customerRow(existingCustomer);
+      const totals = await counts();
+      const row = await intake({ customer: existingCustomer, quick: true });
+      assert.equal((await details(row.order_id)).customer_id, existingCustomer);
+      assert.deepEqual(await customerRow(existingCustomer), before);
+      assert.equal((await counts()).customers, totals.customers);
+    });
     await t.test('cadastro inline completo continua mínimo, sem endereço nem aniversário', async () => {
       const row = await details((await intake({ name: 'Cliente inline', quick: false })).order_id);
       const customer = await customerRow(row.customer_id);

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CustomerPicker } from "@/components/customer-picker";
 import { MaintenanceCostField } from "@/components/maintenance-cost-field";
 import { AdditionalWarrantyFields } from "@/components/additional-warranty-fields";
 import { useActionState, useRef, useState } from "react";
@@ -27,6 +28,7 @@ export function QuickMaintenanceForm({ requestId }: { requestId: string }) {
     createQuickMaintenanceOrderAction,
     initialState
   );
+  const [hasSelectedCustomer, setHasSelectedCustomer] = useState(false);
   const [address, setAddress] = useState("");
   const [addressAction, setAddressAction] = useState<"preserve" | "set" | "clear">("preserve");
   const [customer, setCustomer] = useState<QuickCustomerAddressResult["customer"]>(null);
@@ -65,12 +67,14 @@ export function QuickMaintenanceForm({ requestId }: { requestId: string }) {
   return (
     <form action={formAction} aria-busy={isPending} className="grid w-full max-w-3xl gap-5">
       <input type="hidden" name="request_id" value={state.values?.request_id ?? requestId} />
-      <input type="hidden" name="customer_address_action" value={addressAction} />
-      <input type="hidden" name="customer_address_customer_id" value={customer?.id ?? ""} />
-      <fieldset className="grid gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:p-5">
-        <legend className="px-1 text-sm font-semibold text-foreground">
-          Cliente
-        </legend>
+      <fieldset disabled={isPending}>
+        <CustomerPicker onSelectionChange={(selected) => setHasSelectedCustomer(Boolean(selected))} />
+      </fieldset>
+      <fieldset hidden={hasSelectedCustomer} disabled={hasSelectedCustomer || isPending}
+        className="gap-4 rounded-md border border-line bg-surface p-4 shadow-sm not-hidden:grid sm:p-5">
+        <legend className="px-1 text-sm font-semibold text-foreground">Dados avulsos do cliente</legend>
+        <input type="hidden" name="customer_address_action" value={addressAction} />
+        <input type="hidden" name="customer_address_customer_id" value={customer?.id ?? ""} />
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-2 text-sm font-medium text-body">
