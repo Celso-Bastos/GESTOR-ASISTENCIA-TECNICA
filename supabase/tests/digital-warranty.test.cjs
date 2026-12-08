@@ -182,5 +182,47 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
   await assert.rejects(profit(),/permission denied/);
   await db.exec("reset role;");
 
+
+  for (const file of ['0006_add_product_outflows.sql','0007_add_privacy_screen_protector_category.sql','0008_sync_product_category_constraints.sql','0017_complete_inventory.sql','0029_dashboard_financial_summary.sql']) {
+    await db.exec(migration(file));
+  }
+  await db.exec("grant select, insert on product_outflows to authenticated; grant select on product_model_templates to authenticated;");
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
+  const model=randomUUID(), zeroModel=randomUUID();
+  await q("insert into product_model_templates(id,organization_id,category,model_name,unit_cost) values($1,$2,'case','Custo histórico',40),($3,$2,'case','Custo zero',0)",[model,org,zeroModel]);
+  const sale=async(modelId, qty, price, day) => (await q(`insert into product_outflows
+    (organization_id,category,model_template_id,custom_model_name,quantity,unit_price,total_price,sold_at)
+    values($1,'case',$2,case when $2::uuid is null then 'Avulsa' end,$3,$4,0,$5) returning id`,[org,modelId,qty,price,day])).rows[0].id;
+  await sale(model,2,60,'2026-12-04');
+  await sale(null,1,200,'2026-12-04');
+  await sale(zeroModel,1,10,'2026-12-04');
+  const adjusted=await sale(model,1,50,'2026-12-04');
+  await q("update product_outflows set quantity=2 where id=$1",[adjusted]);
+  const removed=await sale(model,1,70,'2026-12-04');
+  await q("update product_outflows set deleted_at=now() where id=$1",[removed]);
+  await sale(null,1,10,'2026-11-30');
+  await q("update product_model_templates set unit_cost=90 where id=$1",[model]);
+
+  const summary=(tenant=org)=>q("select get_dashboard_financial_summary($1,'2026-12-04','2026-12-05','2026-11-30','2026-12-01') as items",[tenant]);
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
+  await db.exec("set role authenticated;");
+  const items=(await summary()).rows[0].items;
+  assert.deepEqual(items.find(item=>item.period==='current'&&item.activity==='accessories'),{
+    period:'current',activity:'accessories',month:'2026-12',operations:4,priced:4,costed:2,complete:2,
+    revenue:'43000',cost:'8000',matchedRevenue:'13000',gross:'5000'
+  });
+  const maintenance=items.find(item=>item.activity==='maintenance');
+  assert.equal(maintenance.operations,5005);
+  assert.equal(maintenance.priced,5004);
+  assert.equal(maintenance.costed,5004);
+  assert.equal(maintenance.complete,5003);
+  assert.equal(maintenance.gross,String(7005n*5001n-2000n));
+  assert.equal(items.find(item=>item.period==='previous').month,'2026-11');
+  await assert.rejects(summary(other),{code:'42501'});
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[outsider]);
+  assert.deepEqual((await summary(other)).rows[0].items,[]);
+  await db.exec("reset role; set role anon;");
+  await assert.rejects(summary(),{code:'42501'});
+  await db.exec("reset role;");
  }finally{await db.close();}
 });

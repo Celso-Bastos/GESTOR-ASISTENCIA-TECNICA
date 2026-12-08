@@ -196,9 +196,10 @@ test('dashboard mantém autenticação pela organização antes de consultar mé
 
 test('dashboard diferencia consulta vazia de erro e oculta valores com falha', async () => {
   const empty = queryClient(() => ({ data: [], error: null }));
+  empty.rpc = async () => ({ data: [] });
   const ok = await loader(boundaries(empty))('src/lib/dashboard/metrics.ts').getDashboardMetrics();
   assert.equal(ok.errors.financial, false);
-  assert.equal(ok.financial.totalRevenue, 0);
+  assert.deepEqual(ok.financial, []);
   const failed = queryClient(() => ({ data: null, error: { code: 'SIMULATED_FAILURE' } }));
   const mocks = boundaries(failed);
   const metricsModule = loader(mocks)('src/lib/dashboard/metrics.ts');
@@ -462,71 +463,52 @@ test('recuperação da foto após recarga usa apenas OS e identidade da sessão'
   assert.deepEqual(refreshes, ['/manutencoes/' + customerId]);
 });
 
-test('dashboard mantém a receita e soma resultado somente das OS entregues com preço e custo no período',async()=>{
-  const make=(id,status,delivered_at,final_price,maintenance_cost)=>({id,status,delivered_at,final_price,maintenance_cost,customer_id:'c',created_at:'2026-12-01T12:00:00Z'});
-  const rows=[
-    make('a','entregue','2026-12-04T12:00:00Z',180,'65.00'),
-    make('b','entregue','2026-12-04T12:00:00Z',200,null),
-    make('c','entregue','2026-12-04T12:00:00Z',80,'100.00'),
-    make('d','entregue','2026-12-04T12:00:00Z',null,'30.00'),
-    make('e','cancelado','2026-12-04T12:00:00Z',100,0),
-    make('f','entregue','2026-11-04T12:00:00Z',200,0)
-  ];
-  const client=queryClient(table=>({error:null,data:table==='maintenance_orders'?rows:[]}));
-  const {getDashboardMetrics}=loader(boundaries(client))('src/lib/dashboard/metrics.ts');
-  const data=await getDashboardMetrics({period:'custom',start:'2026-12-01',end:'2026-12-10'});
-  assert.equal(data.financial.maintenanceRevenue,460);
-  assert.deepEqual(data.financial.maintenanceCosts,{totalCost:19500n,gross:9500n,complete:2,reported:3,pending:1});
-});
 
-test('indicador de lucro usa os limites do dashboard e explica a cobertura parcial', async () => {
-  const row = { id: 'a', status: 'entregue', delivered_at: '2026-12-05T12:00:00Z',
-    created_at: '2026-12-04T12:00:00Z', final_price: 200, maintenance_cost: 4 };
-  const client = queryClient(table => ({ data: table === 'maintenance_orders' ? [row] : [], error: null }));
-  let rpcFailed = false;
+test('resumo financeiro usa agregação civil por organização e renderiza cobertura, margem e filtro de atividade', async () => {
   const calls = [];
-  client.rpc = (name, args) => {
+  const bucket = (activity, values) => ({ period: 'current', activity, month: '2026-12', ...values });
+  const client = queryClient(() => ({ data: [], error: null }));
+  client.rpc = async (name, args) => {
     calls.push({ name, args });
-    return { single: async () => rpcFailed ? { data: null, error: { code: 'RPC_UNAVAILABLE' } } : ({
-      data: { delivered_count: 5001, priced_count: 5000, complete_count: 4999, gross_cents: '-7005' },
-      error: null
-    }) };
+    return { data: [
+      bucket('maintenance', { operations: 1, priced: 1, costed: 1, complete: 1, revenue: '18000', cost: '6500', matchedRevenue: '18000', gross: '11500' }),
+      bucket('accessories', { operations: 2, priced: 2, costed: 1, complete: 1, revenue: '32000', cost: '8000', matchedRevenue: '12000', gross: '4000' })
+    ] };
   };
-  const mocks = boundaries(client);
-  const metricsModule = loader(mocks)('src/lib/dashboard/metrics.ts');
-  const options = { period: 'custom', start: '2026-12-01', end: '2026-12-10' };
-  let metrics = await metricsModule.getDashboardMetrics(options);
-  assert.deepEqual(calls, [{ name: 'get_dashboard_maintenance_profit', args: {
-    p_organization_id: org.id, p_start: '2026-12-01T03:00:00.000Z', p_end_exclusive: '2026-12-11T03:00:00.000Z'
-  } }]);
-  const page = loader({ ...mocks, '@/lib/dashboard/metrics': {
-    ...metricsModule, getDashboardMetrics: async () => metrics
-  } })('src/app/(dashboard)/dashboard/page.tsx');
-  const html = renderToStaticMarkup(await page.default({}));
-  assert.match(html, /Lucro registrado das manutenções/);
-  assert.match(html, /R\$\s*70,05/);
-  assert.match(html, /4\.999 de 5\.001 OS entregues/);
-  assert.match(html, /Cobertura parcial\. Prejuízo/);
-  assert.match(html, /Custos informados/);
-  assert.match(html, /5\.000 OS/);
-  assert.doesNotMatch(html, /Resultado bruto das OS|R\$\s*196,00/);
-
-  rpcFailed = true;
-  metrics = await metricsModule.getDashboardMetrics(options);
-  const unavailable = renderToStaticMarkup(await page.default({}));
-  assert.match(unavailable, /Não foi possível consultar o resultado deste período/);
-  assert.match(unavailable, /R\$\s*4,00/);
-  assert.doesNotMatch(unavailable, /Resultado bruto das OS|R\$\s*196,00/);
+  const load = loader(boundaries(client));
+  const { default: page } = load('src/app/(dashboard)/dashboard/page.tsx');
+  const period = { period: 'custom', start: '2026-12-01', end: '2026-12-10' };
+  const all = renderToStaticMarkup(await page({ searchParams: Promise.resolve(period) }));
+  assert.deepEqual(calls[0], { name: 'get_dashboard_financial_summary', args: {
+    p_organization_id: org.id, p_start: '2026-12-01', p_end: '2026-12-10', p_previous_start: '2026-11-21', p_previous_end: '2026-11-30'
+  } });
+  assert.match(all, /Lucro apurado — parcial/);
+  assert.match(all, /R\$\s*155,00/);
+  assert.match(all, /R\$\s*500,00/);
+  assert.match(all, /51,7%/);
+  assert.match(all, /2 de 3 operações com custo confirmado/);
+  assert.match(all, /Sem base comparável/);
+  assert.match(all, /Evolução financeira/);
+  const maintenance = renderToStaticMarkup(await page({ searchParams: Promise.resolve({ ...period, activity: 'maintenance' }) }));
+  assert.match(maintenance, /Lucro total apurado/);
+  assert.match(maintenance, /R\$\s*115,00/);
+  assert.doesNotMatch(maintenance, /R\$\s*155,00/);
 });
 
-test('indicador diferencia resultado zero, ausência de pares e resposta inválida', () => {
-  const { parseMaintenanceProfit } = loader({})('src/lib/dashboard/maintenance-profit.ts');
-  const row = { delivered_count: 1, priced_count: 1, complete_count: 1, gross_cents: '0' };
-  assert.equal(parseMaintenanceProfit(row).gross, 0n);
-  assert.equal(parseMaintenanceProfit({ ...row, gross_cents: '90071992547409931' }).gross, 90071992547409931n);
-  assert.equal(parseMaintenanceProfit({ ...row, complete_count: 0, gross_cents: null }).gross, null);
-  assert.equal(parseMaintenanceProfit({ ...row, complete_count: 2 }), null);
-  assert.equal(parseMaintenanceProfit(null), null);
+test('cálculos financeiros preservam centavos, zero e indisponibilidade', () => {
+  const { parseFinancialBuckets, sumFinancial, averageFinancial, financialPercent } = loader()('src/lib/dashboard/financial-summary.ts');
+  const row = { period: 'current', activity: 'maintenance', month: '2026-12',
+    operations: 2, priced: 2, costed: 1, complete: 1, revenue: '10010', cost: '12015', matchedRevenue: '10010', gross: '-2005' };
+  const parsed = parseFinancialBuckets([row]);
+  const result = sumFinancial(parsed);
+  assert.equal(result.gross, -2005n);
+  assert.equal(averageFinancial(result), 5005n);
+  assert.equal(financialPercent(result.gross, result.matchedRevenue), '−20,0%');
+  assert.equal(financialPercent(0n, 0n), '—');
+  assert.equal(parseFinancialBuckets([{ ...row, gross: '0' }])[0].gross, 0n);
+  assert.equal(parseFinancialBuckets([{ ...row, gross: null }]), null);
+  assert.equal(parseFinancialBuckets([row, row]), null);
+  assert.equal(sumFinancial([]).gross, null);
 });
 
 test('nova manutenção renderiza o cadastro rápido compartilhado e envia o cliente selecionado apenas ao confirmar a OS', async () => {
@@ -604,4 +586,20 @@ test('Manutenção Rápida vincula pelo ID confirmado e preserva o atendimento s
   assert.equal(linked.p_quick, true);
   assert.equal(calls[1].args.p_customer_id, null);
   assert.match(calls[1].args.p_input.internal_notes, /Criada sem dados de cliente/);
+});
+
+test('comparação de faturamento exige receita informada em ambos os períodos', () => {
+  const { FinancialSummary } = loader()('src/app/(dashboard)/dashboard/financial-summary.tsx');
+  const current = { period: 'current', activity: 'maintenance', month: '2026-12',
+    operations: 1, priced: 1, costed: 0, complete: 0,
+    revenue: 20000n, cost: null, matchedRevenue: null, gross: null };
+  const previous = { ...current, period: 'previous', month: '2026-11', revenue: 10000n };
+  const render = (buckets) => renderToStaticMarkup(React.createElement(FinancialSummary, { buckets, activity: 'all' }));
+  assert.match(render([current, previous]), /100,0% em relação ao período anterior/);
+  for (const buckets of [[current, { ...previous, operations: 2 }], [{ ...current, operations: 2 }, previous]]) {
+    const html = render(buckets);
+    assert.match(html, /Comparação indisponível porque há operações sem receita informada/);
+    assert.doesNotMatch(html, /100,0% em relação ao período anterior/);
+    assert.match(html, /R\$\s*200,00/);
+  }
 });

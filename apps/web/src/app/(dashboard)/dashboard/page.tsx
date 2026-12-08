@@ -1,13 +1,13 @@
 import { formatCivilDateBR } from "@/lib/civil-date";
 import Link from "next/link";
 import type { ElementType } from "react";
-import { formatMaintenanceCents } from "@/lib/maintenance/maintenance-cost";
+import { activityNames, financialFilter } from "@/lib/dashboard/financial-summary";
+import { FinancialSummary } from "./financial-summary";
 import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   CalendarDays,
-  DollarSign,
   PackageSearch,
   Smartphone,
   Users,
@@ -31,6 +31,7 @@ type DashboardPageProps = {
     period?: string;
     start?: string;
     end?: string;
+    activity?: string;
   }>;
 };
 
@@ -117,23 +118,6 @@ function MetricCard({
       <Trend value={trend} />
     </article>
   );
-}
-
-function MaintenanceProfitCard({profit}:{profit: import("@/lib/dashboard/maintenance-profit").MaintenanceProfit | null}) {
-  const gross = profit?.gross ?? null;
-  const state = gross === null ? "" : gross > 0 ? "Positivo" : gross < 0 ? "Prejuízo" : "Equilíbrio";
-  let coverage = "Não foi possível consultar o resultado deste período.";
-  if (profit) {
-    if (!profit.delivered) coverage = "Nenhuma manutenção entregue no período.";
-    else if (!profit.complete) coverage = "Indisponível. Nenhuma OS entregue tem preço final e custo informados.";
-    else coverage = `${formatNumber(profit.complete)} de ${formatNumber(profit.delivered)} OS entregues com preço final e custo. ${profit.complete<profit.delivered ? "Cobertura parcial. " : ""}${state}.`;
-    if (profit.priced > profit.complete) coverage += ` ${formatNumber(profit.priced-profit.complete)} com preço final e sem custo.`;
-    if (profit.delivered > profit.priced) coverage += ` ${formatNumber(profit.delivered-profit.priced)} sem preço final.`;
-  }
-  return <MetricCard label="Lucro registrado das manutenções" icon={DollarSign}
-    tone={gross!==null && gross>0?"emerald":gross!==null && gross<0?"amber":"slate"}
-    value={gross===null?"—":formatMaintenanceCents(gross)}
-    detail={`${coverage} Preço final menos custo das OS entregues com dados completos. Vendas e demais despesas ficam fora.`} />;
 }
 
 function SectionTitle({
@@ -333,6 +317,7 @@ function AlertList({
 export default async function DashboardPage({ searchParams }: DashboardPageProps) {
   const params = await searchParams;
   const metrics = await getDashboardMetrics(params);
+  const activity = financialFilter(params?.activity);
 
   return (
     <section className="grid gap-6">
@@ -357,7 +342,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         </Link>
       </div>
 
-      <form className="grid gap-3 rounded-md border border-line bg-surface p-4 shadow-sm md:grid-cols-[minmax(12rem,1fr)_minmax(10rem,12rem)_minmax(10rem,12rem)_auto] md:items-end">
+      <form className="grid gap-3 rounded-md border border-line bg-surface p-4 shadow-sm sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_auto] xl:items-end">
         <label className="grid gap-2 text-sm font-medium text-body">
           Periodo
           <select
@@ -393,6 +378,16 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
           />
         </label>
 
+        <label className="grid gap-2 text-sm font-medium text-body">
+          Atividade financeira
+          <select name="activity" defaultValue={activity}
+            className="h-11 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+            <option value="all">Todas as atividades</option>
+            <option value="maintenance">{activityNames.maintenance}</option>
+            <option value="accessories">{activityNames.accessories}</option>
+          </select>
+        </label>
+
         <button
           className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-neutral-action-strong px-4 text-sm font-semibold text-white transition hover:bg-neutral-action-hover focus:outline-none focus:ring-2 focus:ring-line-strong md:w-auto"
           type="submit"
@@ -405,62 +400,9 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       <div className="rounded-md border border-indigo-line bg-indigo-soft px-4 py-3 text-sm text-indigo-strong">
         Periodo analisado: <strong>{metrics.range.label}</strong> (
         {formatCivilDateBR(metrics.range.start)} a {formatCivilDateBR(metrics.range.end)}).
-        Os valores abaixo representam receita/faturamento, nao lucro real.
       </div>
 
-      <DashboardBlock title="Resumo financeiro" error={metrics.errors.financial}>
-        <SectionTitle
-          title="Resumo financeiro"
-          description="Receita de manutencoes entregues e saidas registradas no periodo."
-        />
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-          <MetricCard
-            detail="Manutencoes + vendas/saidas."
-            icon={DollarSign}
-            label="Faturamento total"
-            tone="emerald"
-            trend={metrics.comparisons.revenueChange}
-            value={formatCurrencyBRL(metrics.financial.totalRevenue)}
-          />
-          <MetricCard
-            detail={`${formatNumber(metrics.financial.paidMaintenanceCount)} manutencoes pagas/concluidas.`}
-            icon={Smartphone}
-            label="Receita com manutencoes"
-            tone="teal"
-            value={formatCurrencyBRL(metrics.financial.maintenanceRevenue)}
-          />
-          <MetricCard
-            detail={`${formatNumber(metrics.financial.saleRecordCount)} registros de saida.`}
-            icon={PackageSearch}
-            label="Receita com vendas"
-            tone="indigo"
-            trend={metrics.comparisons.salesRevenueChange}
-            value={formatCurrencyBRL(metrics.financial.salesRevenue)}
-          />
-          <MetricCard
-            detail="Media por manutencao entregue com valor final."
-            icon={DollarSign}
-            label="Ticket medio manutencao"
-            tone="slate"
-            value={formatCurrencyBRL(metrics.financial.averageMaintenanceTicket)}
-          />
-          <MetricCard
-            detail="Media por registro de saida no MVP."
-            icon={DollarSign}
-            label="Ticket medio venda"
-            tone="amber"
-            value={formatCurrencyBRL(metrics.financial.averageSaleTicketByRecord)}
-          />
-        </div>
-      </DashboardBlock>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <MaintenanceProfitCard profit={metrics.financial.maintenanceProfit} />
-        <MetricCard label="Custos informados" icon={DollarSign} tone="slate"
-          detail="Referente às OS entregues do período dentro de uma consulta limitada a até 5.000 OS. A cobertura pode ser parcial."
-          value={!metrics.errors.financial && metrics.financial.maintenanceCosts.reported
-            ? formatMaintenanceCents(metrics.financial.maintenanceCosts.totalCost) : "—"} />
-      </div>
+      <FinancialSummary buckets={metrics.financial} activity={activity} />
 
       <DashboardBlock title="Operacao de manutencoes" error={metrics.errors.operations}>
         <SectionTitle

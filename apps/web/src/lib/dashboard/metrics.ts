@@ -1,5 +1,4 @@
-import { parseMaintenanceProfit } from "./maintenance-profit";
-import { summarizeMaintenanceCosts } from "@/lib/maintenance/maintenance-cost";
+import { parseFinancialBuckets } from "./financial-summary";
 import { isOpenMaintenanceStatus, type MaintenanceStatus } from "@/lib/maintenance/status";
 import {
   formatProductCategoryLabel,
@@ -49,8 +48,6 @@ type MaintenanceDashboardRow = {
   status: MaintenanceStatus;
   expected_delivery_date: string | null;
   delivered_at: string | null;
-  final_price: number | string | null;
-  maintenance_cost?: number | string | null;
   warranty_enabled: boolean;
   warranty_signed: boolean;
   warranty_expires_at: string | null;
@@ -126,17 +123,7 @@ export type DashboardMetrics = {
   errors: Record<"financial" | "operations" | "sales" | "customers" | "alerts", boolean>;
   organization: CurrentOrganization;
   range: DashboardRange;
-  financial: {
-    totalRevenue: number;
-    maintenanceRevenue: number;
-    maintenanceCosts: ReturnType<typeof summarizeMaintenanceCosts>;
-    maintenanceProfit: ReturnType<typeof parseMaintenanceProfit>;
-    salesRevenue: number;
-    averageMaintenanceTicket: number;
-    averageSaleTicketByRecord: number;
-    paidMaintenanceCount: number;
-    saleRecordCount: number;
-  };
+  financial: ReturnType<typeof parseFinancialBuckets>;
   operations: {
     openMaintenance: number;
     deliveredInPeriod: number;
@@ -164,8 +151,6 @@ export type DashboardMetrics = {
     recurring: number;
   };
   comparisons: {
-    revenueChange: number | null;
-    salesRevenueChange: number | null;
     deliveredMaintenanceChange: number | null;
   };
   alerts: {
@@ -180,7 +165,7 @@ const SAO_PAULO_OFFSET = "-03:00";
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 const MAINTENANCE_SELECT =
-  "id, order_number, status, expected_delivery_date, delivered_at, final_price, maintenance_cost, warranty_enabled, warranty_signed, warranty_expires_at, customer_id, created_at, customers(id, name, phone, phone_normalized), devices(id, brand, model)";
+  "id, order_number, status, expected_delivery_date, delivered_at, warranty_enabled, warranty_signed, warranty_expires_at, customer_id, created_at, customers(id, name, phone, phone_normalized), devices(id, brand, model)";
 
 const OUTFLOW_SELECT =
   "id, category, custom_model_name, quantity, total_price, sold_at, product_model_templates(id, model_name)";
@@ -207,12 +192,6 @@ function singleRelation<T>(value: T | T[] | null | undefined) {
   }
 
   return value ?? null;
-}
-
-function toAmount(value: number | string | null | undefined) {
-  const amount = Number(value ?? 0);
-
-  return Number.isFinite(amount) ? amount : 0;
 }
 
 function localDateFromString(value: string) {
@@ -398,7 +377,7 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
   const today = todayISO();
   const warrantyWindowEnd = formatDateOnly(addDays(today, 7));
 
-  const [maintenanceResult, currentOutflowsResult, previousOutflowsResult, customersResult, profit] =
+  const [maintenanceResult, currentOutflowsResult, customersResult, financial] =
     await Promise.all([
       supabase
         .from("maintenance_orders")
@@ -417,15 +396,6 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
         .limit(5000)
         .returns<ProductOutflowDashboardRow[]>(),
       supabase
-        .from("product_outflows")
-        .select(OUTFLOW_SELECT)
-        .eq("organization_id", organization.id)
-        .is("deleted_at", null)
-        .gte("sold_at", range.previous.start)
-        .lte("sold_at", range.previous.end)
-        .limit(5000)
-        .returns<ProductOutflowDashboardRow[]>(),
-      supabase
         .from("customers")
         .select("id, created_at, whatsapp_opt_in, source")
         .eq("organization_id", organization.id)
@@ -434,11 +404,11 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
         .returns<CustomerDashboardRow[]>(),
       (async () => {
         try {
-          const { data, error } = await supabase.rpc("get_dashboard_maintenance_profit", {
-            p_organization_id: organization.id, p_start: range.startDateTime,
-            p_end_exclusive: range.endDateTimeExclusive
-          }).single();
-          return error ? null : parseMaintenanceProfit(data);
+          const { data, error } = await supabase.rpc("get_dashboard_financial_summary", {
+            p_organization_id: organization.id, p_start: range.start, p_end: range.end,
+            p_previous_start: range.previous.start, p_previous_end: range.previous.end
+          });
+          return error ? null : parseFinancialBuckets(data);
         } catch {
           return null;
         }
@@ -453,9 +423,6 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
     console.error("Erro ao carregar metricas de saidas:", currentOutflowsResult.error);
   }
 
-  if (previousOutflowsResult.error) {
-    console.error("Erro ao carregar comparativo de saidas:", previousOutflowsResult.error);
-  }
 
   if (customersResult.error) {
     console.error("Erro ao carregar metricas de clientes:", customersResult.error);
@@ -463,7 +430,6 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
 
   const maintenanceRows = maintenanceResult.data ?? [];
   const currentOutflows = currentOutflowsResult.data ?? [];
-  const previousOutflows = previousOutflowsResult.data ?? [];
   const customers = customersResult.data ?? [];
 
   const deliveredInPeriodRows = maintenanceRows.filter(
@@ -474,31 +440,6 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
       row.status === "entregue" &&
       isDateTimeInRange(row.delivered_at, range.previous)
   );
-  const paidMaintenanceRows = deliveredInPeriodRows.filter(
-    (row) => row.final_price !== null
-  );
-  const previousPaidMaintenanceRows = previousDeliveredRows.filter(
-    (row) => row.final_price !== null
-  );
-  const maintenanceRevenue = paidMaintenanceRows.reduce(
-    (sum, row) => sum + toAmount(row.final_price),
-    0
-  );
-  const previousMaintenanceRevenue = previousPaidMaintenanceRows.reduce(
-    (sum, row) => sum + toAmount(row.final_price),
-    0
-  );
-  const salesRevenue = currentOutflows.reduce(
-    (sum, outflow) => sum + toAmount(outflow.total_price),
-    0
-  );
-  const previousSalesRevenue = previousOutflows.reduce(
-    (sum, outflow) => sum + toAmount(outflow.total_price),
-    0
-  );
-  const totalRevenue = maintenanceRevenue + salesRevenue;
-  const previousTotalRevenue = previousMaintenanceRevenue + previousSalesRevenue;
-
   const groupedProducts = groupProductRows(currentOutflows);
   const topByQuantity = [...groupedProducts]
     .sort((left, right) => right.quantity - left.quantity)
@@ -549,26 +490,13 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
     organization,
     range,
     errors: {
-      financial: Boolean(maintenanceResult.error || currentOutflowsResult.error || previousOutflowsResult.error),
+      financial: financial === null,
       operations: Boolean(maintenanceResult.error),
       sales: Boolean(currentOutflowsResult.error),
       customers: Boolean(customersResult.error || maintenanceResult.error),
       alerts: Boolean(maintenanceResult.error)
     },
-    financial: {
-      totalRevenue,
-      maintenanceRevenue,
-      maintenanceCosts: summarizeMaintenanceCosts(deliveredInPeriodRows),
-      maintenanceProfit: profit,
-      salesRevenue,
-      averageMaintenanceTicket: safeDivide(
-        maintenanceRevenue,
-        paidMaintenanceRows.length
-      ),
-      averageSaleTicketByRecord: safeDivide(salesRevenue, currentOutflows.length),
-      paidMaintenanceCount: paidMaintenanceRows.length,
-      saleRecordCount: currentOutflows.length
-    },
+    financial,
     operations: {
       openMaintenance: openMaintenanceRows.length,
       deliveredInPeriod: deliveredInPeriodRows.length,
@@ -616,8 +544,6 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
       recurring: Array.from(customerMaintenanceCounts.values()).filter((count) => count > 1).length
     },
     comparisons: {
-      revenueChange: percentChange(totalRevenue, previousTotalRevenue),
-      salesRevenueChange: percentChange(salesRevenue, previousSalesRevenue),
       deliveredMaintenanceChange: percentChange(
         deliveredInPeriodRows.length,
         previousDeliveredRows.length
