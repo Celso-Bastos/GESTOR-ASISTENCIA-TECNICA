@@ -72,7 +72,6 @@ export type MaintenanceOrderDetail = {
   events: MaintenanceEvent[];
 };
 
-export type CustomerOption = MaintenanceCustomer;
 
 export type MaintenanceActionState = {
   error?: string;

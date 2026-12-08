@@ -33,7 +33,12 @@ export type CustomerRow = {
   deleted_at: string | null;
 };
 
+export type CustomerPickerOption = Pick<CustomerRow, "id" | "name" | "phone">;
+const pickerColumns = "id, name, phone";
+
 export type CustomerActionState = {
+  customer?: CustomerPickerOption;
+  duplicate?: CustomerPickerOption;
   error?: string;
   values?: {
     name?: string;
@@ -107,7 +112,7 @@ async function getCustomerDuplicate(
   const supabase = await createClient();
   let query = supabase
     .from("customers")
-    .select("id")
+    .select(pickerColumns)
     .eq("organization_id", organizationId)
     .eq("phone_normalized", phoneNormalized)
     .is("deleted_at", null)
@@ -117,13 +122,13 @@ async function getCustomerDuplicate(
     query = query.neq("id", ignoredCustomerId);
   }
 
-  const { data, error } = await query.maybeSingle<{ id: string }>();
+  const { data, error } = await query.maybeSingle<CustomerPickerOption>();
 
   if (error) {
     return { error: "Nao foi possivel verificar duplicidade de telefone." };
   }
 
-  return { duplicateId: data?.id };
+  return { duplicateId: data?.id, customer: data ?? undefined };
 }
 
 function sanitizeSearchTerm(value: string) {
@@ -180,6 +185,44 @@ export async function getCustomers(search?: string) {
   return { customers: data ?? [], error: undefined };
 }
 
+export async function searchCustomersForPicker(term: string, page: number) {
+  const context = await getCustomerActionContext();
+  if (!context.ok) return { error: context.error };
+  const parsed = customerSearchSchema.safeParse({ q: term });
+  if (!parsed.success || !Number.isSafeInteger(page) || page < 0 || page > 100000) {
+    return { error: "Busca inválida." };
+  }
+
+  const value = parsed.data.q ?? "";
+  const digits = /^[\d\s()+.-]+$/.test(value) ? normalizePhoneBR(value) : "";
+  const name = value.replace(/[\\%_*]/g, character => "\\" + character);
+  if (value.length < 2 || (digits && digits.length < 3)) return { customers: [], hasMore: false };
+
+  const size = 20;
+  const supabase = await createClient();
+  const query = supabase.from("customers").select(pickerColumns)
+    .eq("organization_id", context.organization.id)
+    .is("deleted_at", null)
+    .order("name").order("id")
+    .range(page * size, (page + 1) * size);
+  const { data, error } = await query.ilike(digits ? "phone_normalized" : "name", `%${digits || name}%`)
+    .returns<CustomerPickerOption[]>();
+  if (error) return { error: "Não foi possível pesquisar clientes. Tente novamente." };
+  return { customers: (data ?? []).slice(0, size), hasMore: (data?.length ?? 0) > size };
+}
+
+export async function getActiveCustomerForPicker(customerId: string): Promise<CustomerPickerOption | null> {
+  const context = await getCustomerActionContext();
+  if (!context.ok) return null;
+  const supabase = await createClient();
+  const { data } = await supabase.from("customers").select(pickerColumns)
+    .eq("organization_id", context.organization.id)
+    .eq("id", customerId)
+    .is("deleted_at", null)
+    .maybeSingle<CustomerPickerOption>();
+  return data;
+}
+
 export async function getCustomerById(customerId: string) {
   await requireAuth();
   const organization = await requireOrganization();
@@ -206,6 +249,17 @@ export async function createCustomerAction(
   _prevState: CustomerActionState,
   formData: FormData
 ): Promise<CustomerActionState> {
+  const result = await persistCustomer(formData);
+  if (!result.customer) return result;
+  revalidatePath("/clientes");
+  redirect("/clientes");
+}
+
+export async function createCustomerFromPicker(formData: FormData): Promise<CustomerActionState> {
+  return persistCustomer(formData);
+}
+
+async function persistCustomer(formData: FormData): Promise<CustomerActionState> {
   const context = await getCustomerActionContext();
 
   if (!context.ok) {
@@ -234,7 +288,8 @@ export async function createCustomerAction(
 
   if (duplicate.duplicateId) {
     return {
-      error: "Ja existe um cliente ativo com esse telefone.",
+      error: "Já existe um cliente ativo com esse telefone.",
+      duplicate: duplicate.customer,
       values
     };
   }
@@ -244,7 +299,7 @@ export async function createCustomerAction(
     ? new Date().toISOString()
     : null;
 
-  const { error } = await supabase.from("customers").insert({
+  const { data, error } = await supabase.from("customers").insert({
     organization_id: organization.id,
     name: parsed.data.name,
     phone: parsed.data.phone ?? null,
@@ -255,17 +310,16 @@ export async function createCustomerAction(
     whatsapp_opt_in_at: whatsappOptInAt,
     source: "manual",
     notes: parsed.data.notes || null
-  });
+  }).select(pickerColumns).single<CustomerPickerOption>();
 
-  if (error) {
-    return {
-      error: friendlyCustomerError(error.code),
-      values
-    };
+  if (error || !data) {
+    const conflict = error?.code === "23505"
+      ? await getCustomerDuplicate(organization.id, phoneNormalized)
+      : undefined;
+    return { error: friendlyCustomerError(error?.code), duplicate: conflict?.customer, values };
   }
 
-  revalidatePath("/clientes");
-  redirect("/clientes");
+  return { customer: data };
 }
 
 export async function updateCustomerAction(

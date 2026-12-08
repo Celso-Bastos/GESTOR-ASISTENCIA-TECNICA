@@ -35,8 +35,8 @@ import {
   updateMaintenanceOrderSchema
 } from "@/lib/validations/maintenance.schema";
 
-export type { MaintenanceCustomer, MaintenanceDevice, MaintenanceEvent, MaintenanceOrderListItem, MaintenanceOrderDetail, CustomerOption, MaintenanceActionState } from "@/lib/maintenance/types";
-import type { MaintenanceOrderListItem, CustomerOption, MaintenanceActionState } from "@/lib/maintenance/types";
+export type { MaintenanceCustomer, MaintenanceDevice, MaintenanceEvent, MaintenanceOrderListItem, MaintenanceOrderDetail, MaintenanceActionState } from "@/lib/maintenance/types";
+import type { MaintenanceOrderListItem, MaintenanceActionState } from "@/lib/maintenance/types";
 
 type EditableMaintenanceOrderSnapshot = {
   id: string;
@@ -322,27 +322,6 @@ async function findSearchRelationIds(organizationId: string, search: string) {
     deviceIds: (devices ?? []).map((device) => device.id),
     orderPattern: textPattern
   };
-}
-
-export async function getCustomersForMaintenance() {
-  await requireAuth();
-  const organization = await requireOrganization();
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("customers")
-    .select("id, name, phone, phone_normalized")
-    .eq("organization_id", organization.id)
-    .is("deleted_at", null)
-    .order("name", { ascending: true })
-    .limit(500)
-    .returns<CustomerOption[]>();
-
-  if (error) {
-    return [] as CustomerOption[];
-  }
-
-  return data ?? [];
 }
 
 export type QuickCustomerAddressResult = {

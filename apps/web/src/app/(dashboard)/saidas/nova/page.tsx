@@ -1,15 +1,9 @@
-import {
-  getCustomersForOutflow,
-  getInitialOutflowProduct
-} from "../actions";
+import { getInitialOutflowProduct } from "../actions";
 import { ProductOutflowForm } from "../product-outflow-form";
 
 export default async function NovaSaidaPage({ searchParams }: { searchParams?: Promise<{ modelo?: string }> }) {
   const params = await searchParams;
-  const [initialTemplate, customers] = await Promise.all([
-    getInitialOutflowProduct(params?.modelo),
-    getCustomersForOutflow()
-  ]);
+  const initialTemplate = await getInitialOutflowProduct(params?.modelo);
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
@@ -34,7 +28,6 @@ export default async function NovaSaidaPage({ searchParams }: { searchParams?: P
 
       <ProductOutflowForm
         initialTemplate={initialTemplate}
-        customers={customers}
         today={today}
       />
     </section>

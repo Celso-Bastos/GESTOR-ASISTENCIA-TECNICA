@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { MaintenanceCostField } from "@/components/maintenance-cost-field";
 import { AdditionalWarrantyFields } from "@/components/additional-warranty-fields";
-import { useActionState, useState } from "react";
+import { useActionState } from "react";
 import {
   maintenanceStatusLabels,
   maintenanceStatuses
 } from "@/lib/maintenance/status";
-import type { CustomerOption, MaintenanceActionState } from "./actions";
-import { CustomerSelect } from "./customer-select";
+import type { MaintenanceActionState } from "./actions";
+import { CustomerPicker } from "@/components/customer-picker";
 import { DeviceFormFields } from "./device-form-fields";
 
 type MaintenanceFormProps = {
@@ -17,7 +17,6 @@ type MaintenanceFormProps = {
     prevState: MaintenanceActionState,
     formData: FormData
   ) => Promise<MaintenanceActionState>;
-  customers?: CustomerOption[];
   initialValues?: Record<string, string | undefined>;
   mode: "create" | "edit";
   submitLabel: string;
@@ -40,7 +39,6 @@ function valueFrom(
 
 export function MaintenanceForm({
   action,
-  customers = [],
   initialValues,
   mode,
   submitLabel,
@@ -48,10 +46,7 @@ export function MaintenanceForm({
 }: MaintenanceFormProps) {
   const [state, formAction, isPending] = useActionState(action, initialState);
 
-  const [customerMode, setCustomerMode] = useState("existing");
-
   const values = {
-    customer_id: valueFrom(state, initialValues, "customer_id"),
     customer_name: valueFrom(state, initialValues, "customer_name"),
     customer_phone: valueFrom(state, initialValues, "customer_phone"),
     brand: valueFrom(state, initialValues, "brand"),
@@ -83,33 +78,7 @@ export function MaintenanceForm({
   return (
     <form action={formAction} aria-busy={isPending} className="grid w-full max-w-4xl gap-5">
       {mode === "create" ? <input type="hidden" name="request_id" value={state.values?.request_id ?? requestId} /> : null}
-      {mode === "create" ? (
-        <fieldset className="grid gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:p-5">
-          <legend className="px-1 text-sm font-semibold text-foreground">
-            Cliente
-          </legend>
-          <label className="grid gap-2 text-sm font-medium text-body">
-            Como identificar o cliente
-            <select name="customer_mode" className={inputClass} value={customerMode} onChange={(event) => setCustomerMode(event.target.value)}>
-              <option value="existing">Cliente existente</option>
-              <option value="new">Novo cliente</option>
-            </select>
-          </label>
-          <div hidden={customerMode !== "existing"}>
-            <CustomerSelect customers={customers} defaultCustomerId={values.customer_id} disabled={customerMode !== "existing"} />
-          </div>
-          <fieldset disabled={customerMode !== "new"} className={customerMode === "new" ? "grid gap-3" : "hidden"}>
-            <label className="grid gap-2 text-sm font-medium text-body">Nome do novo cliente
-              <input className={inputClass} name="customer_name" defaultValue={values.customer_name} required minLength={2} maxLength={120} />
-            </label>
-            <label className="grid gap-2 text-sm font-medium text-body">Telefone/WhatsApp (opcional)
-              <input className={inputClass} name="customer_phone" defaultValue={values.customer_phone} type="tel" inputMode="tel" />
-            </label>
-            <p className="text-sm text-muted">O cliente será cadastrado ao salvar a OS. Se o telefone já existir, o cadastro existente será utilizado.</p>
-            <p className="text-sm text-muted">Endereço e aniversário podem ser preenchidos depois na tela de clientes.</p>
-          </fieldset>
-        </fieldset>
-      ) : null}
+      {mode === "create" && <CustomerPicker required />}
 
       {mode === "edit" ? (
         <fieldset className="grid gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:p-5">

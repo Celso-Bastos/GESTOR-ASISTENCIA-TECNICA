@@ -174,6 +174,7 @@ test('migrations e RPC de abertura no PostgreSQL, com RLS e rollback', async t =
       const row = await intake({ customer: existingCustomer, quick: false });
       assert.match(row.order_number, /^OS-\d+$/); assert.equal((await details(row.order_id)).customer_id, existingCustomer);
     });
+
     await t.test('cadastro inline completo continua mínimo, sem endereço nem aniversário', async () => {
       const row = await details((await intake({ name: 'Cliente inline', quick: false })).order_id);
       const customer = await customerRow(row.customer_id);
@@ -210,6 +211,26 @@ test('migrations e RPC de abertura no PostgreSQL, com RLS e rollback', async t =
       } finally {
         await db.exec('reset role; alter table customers drop constraint customers_organization_id_phone_normalized_key; set role authenticated;');
       }
+    });
+    await t.test('seletor: cadastro ativo único no tenant vincula dez OS sem duplicar cliente', async () => {
+      const own = randomUUID(), foreign = randomUUID(), historical = randomUUID();
+      const phone = '41977771234';
+      await db.exec('reset role;');
+      await db.query("insert into customers(id,organization_id,name,phone,phone_normalized,deleted_at) values ($1,$2,'João Silva',$6,$6,null),($3,$4,'João Silva',$6,$6,null),($5,$2,'João Silva',$6,$6,now())",
+        [own, org, foreign, otherOrg, historical, phone]);
+      await db.exec('set role authenticated;');
+      const search = await db.query("select id,name,phone from customers where organization_id=$1 and deleted_at is null and phone_normalized ilike $2 order by name,id limit 21", [org, '%77771234%']);
+      assert.deepEqual(search.rows, [{ id: own, name: 'João Silva', phone }]);
+      assert.equal((await db.query("select id from customers where organization_id=$1 and name ilike $2 and deleted_at is null", [otherOrg, '%joÃO%'])).rows.length, 0);
+      await assert.rejects(db.query("insert into customers(organization_id,name,phone,phone_normalized) values ($1,'Outra tentativa',$2,$2)", [org, phone]), { code: '23505' });
+      const before = await counts();
+      for (let i = 0; i < 10; i++) {
+        const row = await intake({ customer: own, quick: false });
+        assert.equal((await details(row.order_id)).customer_id, own);
+      }
+      const after = await counts();
+      assert.equal(after.customers, before.customers);
+      assert.equal(Number(after.orders) - Number(before.orders), 10);
     });
     for (const quick of [true, false]) {
       await t.test(`${quick ? 'rapida' : 'normal'}: novo, ativo, arquivado e historico sem duplicar`, async () => {

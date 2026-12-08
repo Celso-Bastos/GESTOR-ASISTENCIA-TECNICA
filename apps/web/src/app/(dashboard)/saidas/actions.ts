@@ -78,24 +78,10 @@ export type ProductOutflow = {
     | Pick<ProductModelTemplate, "id" | "model_name">
     | Array<Pick<ProductModelTemplate, "id" | "model_name">>
     | null;
-  customers:
-    | {
-        id: string;
-        name: string;
-      }
-    | Array<{
-        id: string;
-        name: string;
-      }>
-    | null;
+  customers: LinkedOutflowCustomer | LinkedOutflowCustomer[] | null;
 };
 
-export type CustomerOption = {
-  id: string;
-  name: string;
-  phone: string | null;
-  phone_normalized: string | null;
-};
+type LinkedOutflowCustomer = { id: string; name: string };
 
 export type RestockReportRow = {
   category: ProductCategory;
@@ -313,28 +299,6 @@ function revalidateInventory() {
 
 function filterText(value: string) {
   return value.replace(/[,%]/g, " ").replace(/\s+/g, " ").trim();
-}
-
-export async function getCustomersForOutflow() {
-  await requireAuth();
-  const organization = await requireOrganization();
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("customers")
-    .select("id, name, phone, phone_normalized")
-    .eq("organization_id", organization.id)
-    .is("deleted_at", null)
-    .order("name", { ascending: true })
-    .limit(500)
-    .returns<CustomerOption[]>();
-
-  if (error) {
-    console.error("Erro ao carregar clientes para saida:", error);
-    return [] as CustomerOption[];
-  }
-
-  return data ?? [];
 }
 
 export async function getProductModelTemplates(input?: {

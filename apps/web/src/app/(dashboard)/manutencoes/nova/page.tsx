@@ -1,13 +1,8 @@
 import { randomUUID } from "node:crypto";
-import {
-  createMaintenanceOrderAction,
-  getCustomersForMaintenance
-} from "../actions";
+import { createMaintenanceOrderAction } from "../actions";
 import { MaintenanceForm } from "../maintenance-form";
 
 export default async function NovaManutencaoPage() {
-  const customers = await getCustomersForMaintenance();
-
   return (
     <section className="grid gap-6">
       <div>
@@ -23,16 +18,9 @@ export default async function NovaManutencaoPage() {
         </p>
       </div>
 
-      {customers.length === 0 ? (
-        <p className="rounded-md border border-warning-line bg-warning-soft px-4 py-3 text-sm leading-6 text-warning-emphasis">
-          Use a opção Novo cliente para cadastrar junto com a manutenção.
-        </p>
-      ) : null}
-
       <MaintenanceForm
         requestId={randomUUID()}
         action={createMaintenanceOrderAction}
-        customers={customers}
         mode="create"
         submitLabel="Criar manutenção"
       />

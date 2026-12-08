@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import type { CustomerPickerOption } from "../clientes/actions";
+import { CustomerPicker } from "@/components/customer-picker";
 import { PackagePlus, Save } from "lucide-react";
 import { useActionState, useRef, useState } from "react";
 import {
@@ -16,7 +18,6 @@ import {
   updateProductOutflowAction,
   type ProductOutflow,
   type OutflowProduct,
-  type CustomerOption,
   type ProductActionState,
   type ProductModelTemplate
 } from "./actions";
@@ -24,9 +25,9 @@ import { OutflowProductDrawer, OutflowProductPicker } from "./outflow-product-pi
 
 type ProductOutflowFormProps = {
   templates?: ProductModelTemplate[];
-  customers: CustomerOption[];
   today: string;
   outflow?: ProductOutflow;
+  customer?: CustomerPickerOption | null;
   initialTemplate?: OutflowProduct | null;
 };
 
@@ -34,9 +35,9 @@ const initialState: ProductActionState = {};
 
 export function ProductOutflowForm({
   templates = [],
-  customers,
   today,
   outflow,
+  customer,
   initialTemplate
 }: ProductOutflowFormProps) {
   const [state, action, isPending] = useActionState(
@@ -189,21 +190,9 @@ export function ProductOutflowForm({
           />
         </label>
 
-        <label className="grid gap-2 text-sm font-medium text-body">
-          Cliente opcional
-          <select
-            className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
-            defaultValue={String(state.values?.customer_id ?? outflow?.customer_id ?? "")}
-            name="customer_id"
-          >
-            <option value="">Sem cliente vinculado</option>
-            {customers.map((customer) => (
-              <option key={customer.id} value={customer.id}>
-                {customer.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <CustomerPicker initialCustomer={customer ?? (outflow?.customer_id ? {
+          id: outflow.customer_id, name: "Cliente indisponível", phone: null
+        } : null)} />
 
         <label className="grid gap-2 text-sm font-medium text-body sm:col-span-2">
           Observacao

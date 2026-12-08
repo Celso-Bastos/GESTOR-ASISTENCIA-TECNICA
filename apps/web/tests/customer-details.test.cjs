@@ -33,26 +33,31 @@ function loader(overrides = {}) {
   return load;
 }
 
-function harness({ state = {}, customer = null } = {}) {
+function harness({ state = {}, customer = null, searchRows = [], insertError = null, user = { id: "user" }, org = organization, conflictCustomer = null } = {}) {
   const calls = [];
   const client = { from(table) {
     const call = { table, filters: [] };
     calls.push(call);
-    const result = () => ({ data: call.update ? { id: 'customer' } : customer, error: null });
+    const result = () => {
+      if (call.insert) return { data: insertError ? null : { id: 'created', name: call.insert.name, phone: call.insert.phone }, error: insertError };
+      if (call.ilike) return { data: searchRows, error: null };
+      return { data: call.update ? { id: 'customer' } : calls.some(entry => entry.insert) ? conflictCustomer : customer, error: null };
+    };
     const query = new Proxy({}, { get(_, method) {
       if (method === 'then') return (resolve, reject) => Promise.resolve(result()).then(resolve, reject);
-      if (method === 'maybeSingle' || method === 'returns') return async () => result();
+      if (method === 'maybeSingle' || method === 'returns' || method === 'single') return async () => result();
       return (...args) => {
         if (method === 'insert' || method === 'update' || method === 'select') call[method] = args[0];
         if (method === 'eq' || method === 'is') call.filters.push(args);
+        if (method === 'range' || method === 'ilike') call[method] = args;
         return query;
       };
     }});
     return query;
   }};
   const load = loader({
-    '@/lib/auth/queries': { getCurrentUser: async () => ({ id: 'user' }), requireAuth: async () => ({ id: 'user' }) },
-    '@/lib/organization/queries': { getCurrentOrganization: async () => organization, requireOrganization: async () => organization },
+    '@/lib/auth/queries': { getCurrentUser: async () => user, requireAuth: async () => ({ id: 'user' }) },
+    '@/lib/organization/queries': { getCurrentOrganization: async () => org, requireOrganization: async () => organization },
     '@/lib/supabase/server': { createClient: async () => client },
     'next/cache': { revalidatePath() {} },
     'next/navigation': { redirect(url) { throw new Error('REDIRECT:' + url); }, notFound() { throw new Error('NOT_FOUND'); } },
@@ -178,5 +183,63 @@ test('detalhe exibe endereço e aniversário brasileiro, com fallback para clien
     assert.ok(html.includes(extra.address || 'Não informado'));
     assert.ok(html.includes(extra.birth_date ? '29/02/2000' : 'Não informado'));
     assert.doesNotMatch(html, />null</);
+  }
+});
+
+test('seletor pesquisa no servidor com projeção mínima, telefone normalizado e paginação', async () => {
+  const searchRows = Array.from({ length: 21 }, (_, i) => ({ id: String(i), name: 'João Silva', phone: null }));
+  const { actions, calls } = harness({ searchRows });
+  const names = await actions.searchCustomersForPicker('joÃO silva', 0);
+  assert.equal(names.customers.length, 20);
+  assert.equal(names.hasMore, true);
+  assert.deepEqual(calls[0].ilike, ['name', '%joÃO silva%']);
+  assert.equal(calls[0].select, 'id, name, phone');
+  assert.deepEqual(calls[0].filters, [['organization_id', organization.id], ['deleted_at', null]]);
+  await actions.searchCustomersForPicker('+55 (11) 99999-1234', 1);
+  assert.deepEqual(calls[1].ilike, ['phone_normalized', '%11999991234%']);
+  assert.deepEqual(calls[1].range, [20, 40]);
+  await actions.searchCustomersForPicker('999991234', 0);
+  assert.deepEqual(calls[2].ilike, ['phone_normalized', '%999991234%']);
+  assert.deepEqual(await actions.searchCustomersForPicker('a', 0), { customers: [], hasMore: false });
+  assert.equal(calls.length, 3);
+});
+
+test('cadastro rápido devolve cadastro confirmado, trata duplicidade concorrente e protege o consentimento', async () => {
+  const existing = { id: 'existing', name: 'João Silva', phone: '11999991234' };
+  const successful = harness();
+  const response = await successful.actions.createCustomerFromPicker(form({ name: 'João Silva', phone: '+55 (11) 99999-1234', organization_id: 'forged' }));
+  assert.equal(response.customer.id, 'created');
+  const insert = successful.calls.find(call => call.insert).insert;
+  assert.equal(insert.whatsapp_opt_in, false);
+  assert.equal(insert.whatsapp_opt_in_at, null);
+  assert.equal(insert.phone_normalized, '11999991234');
+  assert.equal(insert.organization_id, organization.id);
+  const consent = harness();
+  await consent.actions.createCustomerFromPicker(form({ whatsapp_opt_in: 'on' }));
+  assert.equal(consent.calls[0].insert.whatsapp_opt_in, true);
+  assert.ok(consent.calls[0].insert.whatsapp_opt_in_at);
+  for (const concurrent of [false, true]) {
+    const { actions, calls } = harness(concurrent
+      ? { conflictCustomer: existing, insertError: { code: '23505' } }
+      : { customer: existing });
+    const result = await actions.createCustomerFromPicker(form({ phone: existing.phone }));
+    assert.deepEqual(result.duplicate, existing);
+    assert.equal(result.customer, undefined);
+    assert.equal(calls.filter(call => call.insert).length, concurrent ? 1 : 0);
+    assert.deepEqual(calls.at(-1).filters, [
+      ['organization_id', organization.id], ['phone_normalized', existing.phone], ['deleted_at', null]
+    ]);
+  }
+  const invalid = harness();
+  assert.match((await invalid.actions.createCustomerFromPicker(form({ phone: '123' }))).error, /DDD/);
+  assert.equal(invalid.calls.length, 0);
+});
+
+test('busca e criação rápida exigem sessão e organização', async () => {
+  for (const options of [{ user: null }, { org: null }]) {
+    const { actions, calls } = harness(options);
+    assert.ok((await actions.searchCustomersForPicker('Maria', 0)).error);
+    assert.ok((await actions.createCustomerFromPicker(form())).error);
+    assert.equal(calls.length, 0);
   }
 });

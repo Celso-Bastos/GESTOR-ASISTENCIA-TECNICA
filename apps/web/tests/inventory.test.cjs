@@ -758,6 +758,7 @@ function clientHarness(overrides, browserGlobals = {}) {
   }, browserGlobals);
   return {
     load,
+    reset() { hooks.length = 0; effects = []; },
     render(Component, props, attach) {
       cursor = 0;
       const tree = Component(props);
@@ -845,7 +846,7 @@ test('seleção do cadastro preserva o formulário da saída e cancelar só fech
     './actions': { createProductOutflowAction: () => assert.fail('Registrou saída sem confirmação') }
   });
   const { ProductOutflowForm } = harness.load(outflowDir + '/product-outflow-form.tsx');
-  const props = { today: '2026-12-03', customers: [{ id: model, name: 'Cliente de teste' }] };
+  const props = { today: '2026-12-03' };
   const view = () => harness.render(ProductOutflowForm, props);
   const field = (tree, name) => findElement(tree, (node) => node.props.name === name);
   const picker = (tree) => findElement(tree, (node) => node.type.name === 'OutflowProductPicker');
@@ -874,7 +875,7 @@ test('seleção do cadastro preserva o formulário da saída e cancelar só fech
   assert.equal(field(tree, 'model_template_id').props.value, model);
   assert.equal(field(tree, 'quantity').props.value, '2');
   assert.equal(field(tree, 'unit_price').props.value, '24,90');
-  assert.equal(field(tree, 'customer_id').props.defaultValue, '');
+  assert.equal(findElement(tree, node => node.type.name === 'CustomerPicker').props.initialCustomer, null);
   assert.equal(field(tree, 'sold_at').props.defaultValue, props.today);
   assert.equal(field(tree, 'notes').props.defaultValue, '');
   assert.equal(findElement(tree, (node) => node.props.children === 'Produto cadastrado e selecionado.').props.role, 'status');
@@ -1183,4 +1184,146 @@ test('data civil das saídas mantém o dia em UTC e fusos positivos e negativos'
     if (oldTZ === undefined) delete process.env.TZ;
     else process.env.TZ = oldTZ;
   }
+});
+
+test('seletor de clientes ignora resposta antiga, seleciona, troca e remove vínculo', async () => {
+  const timers = new Map(), requests = new Map();
+  let sequence = 0;
+  const harness = clientHarness({
+    '@/app/(dashboard)/clientes/actions': {
+      searchCustomersForPicker: (term, page) => new Promise((resolve, reject) => requests.set(term + page, { resolve, reject }))
+    }
+  }, { window: {
+    setTimeout(run, delay) { assert.equal(delay, 300); timers.set(++sequence, run); return sequence; },
+    clearTimeout(id) { timers.delete(id); },
+    requestAnimationFrame(run) { run(); }
+  } });
+  const { CustomerPicker } = harness.load('src/components/customer-picker.tsx');
+  const view = () => harness.render(CustomerPicker, {});
+  const find = (tree, predicate) => findElement(tree, predicate);
+  const input = tree => find(tree, node => node.type === 'input' && node.props.type === 'search');
+  const hidden = tree => find(tree, node => node.props.name === 'customer_id');
+  const button = (tree, label) => find(tree, node => node.type === 'button' && node.props.children === label);
+  const start = () => {
+    const [id, run] = [...timers.entries()].at(-1);
+    timers.delete(id);
+    return run();
+  };
+  const type = value => input(view()).props.onChange({ target: { value } });
+  assert.ok(input(view()).props.form);
+  type('Primeiro');
+  view();
+  const stale = start();
+  type('Maria');
+  const pending = view();
+  assert.equal(find(pending, node => node.props.role === 'status').props.children, 'Buscando clientes…');
+  const current = start();
+  requests.get('Maria0').reject(new Error('rede'));
+  await current;
+  requests.get('Primeiro0').resolve({ customers: [], hasMore: false });
+  await stale;
+  assert.match(find(view(), node => node.props.role === 'alert').props.children[0], /Falha na consulta/);
+  button(view(), 'Tentar novamente').props.onClick();
+  view();
+  const retry = start();
+  const first = { id: 'first', name: 'Maria', phone: null };
+  requests.get('Maria0').resolve({ customers: [first], hasMore: true });
+  await retry;
+  button(view(), 'Próxima').props.onClick();
+  view();
+  const next = start();
+  requests.get('Maria1').resolve({ customers: [first], hasMore: false });
+  await next;
+  find(view(), node => node.type.name === 'CustomerChoice').props.onChoose();
+  assert.equal(hidden(view()).props.value, 'first');
+  assert.equal(input(view()), undefined);
+  button(view(), 'Alterar cliente').props.onClick();
+  assert.ok(input(view()));
+  assert.equal(hidden(view()).props.value, 'first');
+  button(view(), 'Remover seleção').props.onClick();
+  assert.equal(hidden(view()).props.value, '');
+});
+
+test('saída grava o cliente ativo da sessão, aceita ausência e rejeita vínculo forjado', async () => {
+  const target = '30000000-0000-4000-8000-000000000001';
+  const input = { category: 'case', custom_model_name: 'A05', quantity: '2', unit_price: '24,90', sold_at: '2026-12-08', notes: 'Balcão' };
+  for (const scenario of ['own', 'none', 'foreign', 'archived']) {
+    const filters = [], writes = [];
+    const query = {
+      select() { return this; },
+      eq(...args) { filters.push(args); return this; },
+      is(...args) { filters.push(args); return this; },
+      maybeSingle: async () => ({ data: scenario === 'own' ? { id: target } : null, error: null })
+    };
+    const client = { from(table) {
+      if (table === 'customers') return query;
+      assert.equal(table, 'product_outflows');
+      return { insert: async row => { writes.push(row); return { error: null }; } };
+    } };
+    const { createProductOutflowAction } = loader({ ...boundaries(client), 'next/navigation': {
+      redirect: url => { throw new Error('REDIRECT:' + url); }
+    } })('src/app/(dashboard)/saidas/actions.ts');
+    const run = () => createProductOutflowAction({}, form({ ...input, organization_id: 'forged',
+      customer_id: scenario === 'none' ? '' : target }));
+    if (scenario === 'foreign' || scenario === 'archived') {
+      const response = await run();
+      assert.match(response.error, /Cliente nao encontrado/);
+      assert.equal(response.values.unit_price, '24,90');
+      assert.equal(writes.length, 0);
+    } else {
+      await assert.rejects(run, /REDIRECT:\/saidas/);
+      assert.equal(writes.length, 1);
+      const { customer_id, organization_id, quantity, unit_price, sold_at, notes } = writes[0];
+      assert.deepEqual([customer_id, organization_id, quantity, unit_price, sold_at, notes],
+        [scenario === 'own' ? target : null, org, 2, 24.9, input.sold_at, input.notes]);
+    }
+    assert.deepEqual(filters, scenario === 'none' ? [] :
+      [['id', target], ['organization_id', org], ['deleted_at', null]]);
+  }
+});
+
+test('cadastro de cliente descarta duplicata anterior e bloqueia escolha manual durante gravação', async () => {
+  let finish;
+  let submissions = 0;
+  const previous = { id: 'old', name: 'Cliente anterior', phone: '11999990000' };
+  const saved = { id: 'new', name: 'Cliente novo', phone: '11999991111' };
+  const selected = [];
+  const harness = clientHarness({
+    'react-dom': { createPortal: value => value },
+    '@/app/(dashboard)/clientes/actions': {
+      createCustomerFromPicker() {
+        if (++submissions < 3) return Promise.resolve({ duplicate: previous, error: 'Já existe' });
+        return new Promise(resolve => { finish = resolve; });
+      }
+    }
+  }, { document: { body: {} }, FormData: class {} });
+  const { CustomerPicker } = harness.load('src/components/customer-picker.tsx');
+  const find = (tree, predicate) => findElement(tree, predicate);
+  const picker = () => harness.render(CustomerPicker, {});
+  find(picker(), node => node.props.children === 'Novo cliente' && node.type === 'button')
+    .props.onClick({ currentTarget: {} });
+  const Dialog = find(picker(), node => node.type.name === 'QuickCustomerDialog').type;
+  harness.reset();
+  const view = () => harness.render(Dialog, { initialName: '', onClose() {}, onChoose: customer => selected.push(customer) });
+  const duplicate = () => find(view(), node => node.type.name === 'CustomerChoice');
+  const submit = () => find(view(), node => node.type === 'form').props.onSubmit({
+    preventDefault() {}, stopPropagation() {}, currentTarget: {}
+  });
+  await submit();
+  assert.equal(duplicate().props.customer, previous);
+  find(view(), node => node.props.name === 'phone').props.onChange();
+  assert.equal(duplicate(), undefined);
+
+  await submit();
+  const staleChoice = duplicate().props.onChoose;
+  const inFlight = submit();
+  assert.equal(duplicate(), undefined);
+  staleChoice();
+  await submit();
+  assert.equal(submissions, 3);
+  assert.deepEqual(selected, []);
+
+  finish({ customer: saved });
+  await inFlight;
+  assert.deepEqual(selected, [saved]);
 });
