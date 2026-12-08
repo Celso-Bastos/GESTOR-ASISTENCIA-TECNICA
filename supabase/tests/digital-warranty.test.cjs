@@ -155,5 +155,32 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
   assert.equal((await q("update maintenance_orders set maintenance_cost=12 where id=$1 returning id",[paid.rows[0].order_id])).rows.length,0);
   await assert.rejects(openCost(randomUUID(),'15.00'),/indisponível/);
   await db.exec("reset role;");
+
+  await db.exec(migration('0028_dashboard_maintenance_profit.sql'));
+  await q(`insert into maintenance_orders(organization_id,customer_id,device_id,order_number,reported_issue,status,delivered_at,final_price,maintenance_cost)
+    select $1,$2,$3,'P-'||n,'Teste de agregado','entregue','2026-12-04T12:00Z',100.10,30.05
+    from generate_series(1,5001) n`,[org,customer,device]);
+  await q(`insert into maintenance_orders(organization_id,customer_id,device_id,order_number,reported_issue,status,delivered_at,final_price,maintenance_cost,deleted_at)
+    values ($1,$2,$3,'P-null','Teste','entregue','2026-12-04T13:00Z',200,null,null),
+    ($1,$2,$3,'P-sem-preco','Teste','entregue','2026-12-04T14:00Z',null,1,null),
+    ($1,$2,$3,'P-zero','Teste','entregue','2026-12-04T15:00Z',0,0,null),
+    ($1,$2,$3,'P-cancel','Teste','cancelado','2026-12-04T12:00Z',200,1,null),
+    ($1,$2,$3,'P-excluida','Teste','entregue','2026-12-04T12:00Z',200,1,now()),
+    ($1,$2,$3,'P-limite','Teste','entregue','2026-12-05T03:00Z',80,100,null)`,[org,customer,device]);
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
+  await db.exec("set role authenticated;");
+  const profit=(tenant=org,start='2026-12-04T03:00Z',end='2026-12-05T03:00Z') => q(
+    "select * from get_dashboard_maintenance_profit($1,$2,$3)",[tenant,start,end]);
+  assert.deepEqual((await profit()).rows,[{delivered_count:5004,priced_count:5003,complete_count:5002,gross_cents:String(7005n*5001n)}]);
+  assert.equal((await profit(org,'2026-12-05T03:00Z','2026-12-06T03:00Z')).rows[0].gross_cents,'-2000');
+  assert.equal((await profit(org,'2026-12-06T03:00Z','2026-12-07T03:00Z')).rows[0].gross_cents,null);
+  await assert.rejects(profit(other),/Organização indisponível/);
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[outsider]);
+  assert.equal((await profit(other)).rows[0].delivered_count,0);
+  await db.exec("reset role;");
+  await db.exec("set role anon;");
+  await assert.rejects(profit(),/permission denied/);
+  await db.exec("reset role;");
+
  }finally{await db.close();}
 });

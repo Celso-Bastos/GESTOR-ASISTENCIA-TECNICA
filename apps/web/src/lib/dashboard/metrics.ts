@@ -1,3 +1,4 @@
+import { parseMaintenanceProfit } from "./maintenance-profit";
 import { summarizeMaintenanceCosts } from "@/lib/maintenance/maintenance-cost";
 import { isOpenMaintenanceStatus, type MaintenanceStatus } from "@/lib/maintenance/status";
 import {
@@ -129,6 +130,7 @@ export type DashboardMetrics = {
     totalRevenue: number;
     maintenanceRevenue: number;
     maintenanceCosts: ReturnType<typeof summarizeMaintenanceCosts>;
+    maintenanceProfit: ReturnType<typeof parseMaintenanceProfit>;
     salesRevenue: number;
     averageMaintenanceTicket: number;
     averageSaleTicketByRecord: number;
@@ -396,7 +398,7 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
   const today = todayISO();
   const warrantyWindowEnd = formatDateOnly(addDays(today, 7));
 
-  const [maintenanceResult, currentOutflowsResult, previousOutflowsResult, customersResult] =
+  const [maintenanceResult, currentOutflowsResult, previousOutflowsResult, customersResult, profit] =
     await Promise.all([
       supabase
         .from("maintenance_orders")
@@ -429,7 +431,18 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
         .eq("organization_id", organization.id)
         .is("deleted_at", null)
         .limit(5000)
-        .returns<CustomerDashboardRow[]>()
+        .returns<CustomerDashboardRow[]>(),
+      (async () => {
+        try {
+          const { data, error } = await supabase.rpc("get_dashboard_maintenance_profit", {
+            p_organization_id: organization.id, p_start: range.startDateTime,
+            p_end_exclusive: range.endDateTimeExclusive
+          }).single();
+          return error ? null : parseMaintenanceProfit(data);
+        } catch {
+          return null;
+        }
+      })()
     ]);
 
   if (maintenanceResult.error) {
@@ -546,6 +559,7 @@ export async function getDashboardMetrics(input?: DashboardInput): Promise<Dashb
       totalRevenue,
       maintenanceRevenue,
       maintenanceCosts: summarizeMaintenanceCosts(deliveredInPeriodRows),
+      maintenanceProfit: profit,
       salesRevenue,
       averageMaintenanceTicket: safeDivide(
         maintenanceRevenue,

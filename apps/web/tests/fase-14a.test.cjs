@@ -478,3 +478,53 @@ test('dashboard mantém a receita e soma resultado somente das OS entregues com 
   assert.equal(data.financial.maintenanceRevenue,460);
   assert.deepEqual(data.financial.maintenanceCosts,{totalCost:19500n,gross:9500n,complete:2,reported:3,pending:1});
 });
+
+test('indicador de lucro usa os limites do dashboard e explica a cobertura parcial', async () => {
+  const row = { id: 'a', status: 'entregue', delivered_at: '2026-12-05T12:00:00Z',
+    created_at: '2026-12-04T12:00:00Z', final_price: 200, maintenance_cost: 4 };
+  const client = queryClient(table => ({ data: table === 'maintenance_orders' ? [row] : [], error: null }));
+  let rpcFailed = false;
+  const calls = [];
+  client.rpc = (name, args) => {
+    calls.push({ name, args });
+    return { single: async () => rpcFailed ? { data: null, error: { code: 'RPC_UNAVAILABLE' } } : ({
+      data: { delivered_count: 5001, priced_count: 5000, complete_count: 4999, gross_cents: '-7005' },
+      error: null
+    }) };
+  };
+  const mocks = boundaries(client);
+  const metricsModule = loader(mocks)('src/lib/dashboard/metrics.ts');
+  const options = { period: 'custom', start: '2026-12-01', end: '2026-12-10' };
+  let metrics = await metricsModule.getDashboardMetrics(options);
+  assert.deepEqual(calls, [{ name: 'get_dashboard_maintenance_profit', args: {
+    p_organization_id: org.id, p_start: '2026-12-01T03:00:00.000Z', p_end_exclusive: '2026-12-11T03:00:00.000Z'
+  } }]);
+  const page = loader({ ...mocks, '@/lib/dashboard/metrics': {
+    ...metricsModule, getDashboardMetrics: async () => metrics
+  } })('src/app/(dashboard)/dashboard/page.tsx');
+  const html = renderToStaticMarkup(await page.default({}));
+  assert.match(html, /Lucro registrado das manutenções/);
+  assert.match(html, /R\$\s*70,05/);
+  assert.match(html, /4\.999 de 5\.001 OS entregues/);
+  assert.match(html, /Cobertura parcial\. Prejuízo/);
+  assert.match(html, /Custos informados/);
+  assert.match(html, /5\.000 OS/);
+  assert.doesNotMatch(html, /Resultado bruto das OS|R\$\s*196,00/);
+
+  rpcFailed = true;
+  metrics = await metricsModule.getDashboardMetrics(options);
+  const unavailable = renderToStaticMarkup(await page.default({}));
+  assert.match(unavailable, /Não foi possível consultar o resultado deste período/);
+  assert.match(unavailable, /R\$\s*4,00/);
+  assert.doesNotMatch(unavailable, /Resultado bruto das OS|R\$\s*196,00/);
+});
+
+test('indicador diferencia resultado zero, ausência de pares e resposta inválida', () => {
+  const { parseMaintenanceProfit } = loader({})('src/lib/dashboard/maintenance-profit.ts');
+  const row = { delivered_count: 1, priced_count: 1, complete_count: 1, gross_cents: '0' };
+  assert.equal(parseMaintenanceProfit(row).gross, 0n);
+  assert.equal(parseMaintenanceProfit({ ...row, gross_cents: '90071992547409931' }).gross, 90071992547409931n);
+  assert.equal(parseMaintenanceProfit({ ...row, complete_count: 0, gross_cents: null }).gross, null);
+  assert.equal(parseMaintenanceProfit({ ...row, complete_count: 2 }), null);
+  assert.equal(parseMaintenanceProfit(null), null);
+});

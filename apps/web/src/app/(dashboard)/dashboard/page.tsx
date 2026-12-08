@@ -119,6 +119,23 @@ function MetricCard({
   );
 }
 
+function MaintenanceProfitCard({profit}:{profit: import("@/lib/dashboard/maintenance-profit").MaintenanceProfit | null}) {
+  const gross = profit?.gross ?? null;
+  const state = gross === null ? "" : gross > 0 ? "Positivo" : gross < 0 ? "Prejuízo" : "Equilíbrio";
+  let coverage = "Não foi possível consultar o resultado deste período.";
+  if (profit) {
+    if (!profit.delivered) coverage = "Nenhuma manutenção entregue no período.";
+    else if (!profit.complete) coverage = "Indisponível. Nenhuma OS entregue tem preço final e custo informados.";
+    else coverage = `${formatNumber(profit.complete)} de ${formatNumber(profit.delivered)} OS entregues com preço final e custo. ${profit.complete<profit.delivered ? "Cobertura parcial. " : ""}${state}.`;
+    if (profit.priced > profit.complete) coverage += ` ${formatNumber(profit.priced-profit.complete)} com preço final e sem custo.`;
+    if (profit.delivered > profit.priced) coverage += ` ${formatNumber(profit.delivered-profit.priced)} sem preço final.`;
+  }
+  return <MetricCard label="Lucro registrado das manutenções" icon={DollarSign}
+    tone={gross!==null && gross>0?"emerald":gross!==null && gross<0?"amber":"slate"}
+    value={gross===null?"—":formatMaintenanceCents(gross)}
+    detail={`${coverage} Preço final menos custo das OS entregues com dados completos. Vendas e demais despesas ficam fora.`} />;
+}
+
 function SectionTitle({
   title,
   description
@@ -437,16 +454,13 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         </div>
       </DashboardBlock>
 
-      <DashboardBlock title="Custos e resultado bruto das manutenções" error={metrics.errors.financial}>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <MetricCard label="Custos informados" icon={DollarSign} tone="slate"
-            detail={`${formatNumber(metrics.financial.maintenanceCosts.pending)} OS entregues ainda sem custo.`}
-            value={metrics.financial.maintenanceCosts.reported ? formatMaintenanceCents(metrics.financial.maintenanceCosts.totalCost) : "—"} />
-          <MetricCard label="Resultado bruto das OS com custo informado" icon={DollarSign} tone="teal"
-            detail={`${formatNumber(metrics.financial.maintenanceCosts.complete)} OS entregues com preço final e custo no período.`}
-            value={metrics.financial.maintenanceCosts.complete ? formatMaintenanceCents(metrics.financial.maintenanceCosts.gross) : "—"} />
-        </div>
-      </DashboardBlock>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <MaintenanceProfitCard profit={metrics.financial.maintenanceProfit} />
+        <MetricCard label="Custos informados" icon={DollarSign} tone="slate"
+          detail="Referente às OS entregues do período dentro de uma consulta limitada a até 5.000 OS. A cobertura pode ser parcial."
+          value={!metrics.errors.financial && metrics.financial.maintenanceCosts.reported
+            ? formatMaintenanceCents(metrics.financial.maintenanceCosts.totalCost) : "—"} />
+      </div>
 
       <DashboardBlock title="Operacao de manutencoes" error={metrics.errors.operations}>
         <SectionTitle
