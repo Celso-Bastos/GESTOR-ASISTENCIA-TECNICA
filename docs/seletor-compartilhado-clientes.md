@@ -68,3 +68,16 @@ Use registros fictícios em ambiente de teste.
 7. Cancele o painel com uma seleção anterior. Confira que a seleção e os dados preenchidos permanecem. Teste Escape, Tab, Enter na pesquisa e retorno do foco.
 8. Pesquise clientes de outra organização com uma conta de teste. Tente associar um ID externo e verifique que a gravação é recusada.
 9. Repita no celular, confira teclado, rolagem e estados de busca, e consulte o histórico disponível no cadastro.
+
+
+## Validação específica da nova manutenção
+
+A inspeção desta etapa começou na `main`, HEAD `7ef4e0b`, sincronizada com `origin/main`. O status inicial continha `docs/auditorias/` e `supabase/diagnostics/0020_production_security_check.sql` não rastreados. O deploy de produção de `7ef4e0b` já havia sido confirmado como `READY`. [Deploy anterior na Vercel](https://vercel.com/celso-s-projects4/gestor-asistencia-tecnica-web/4cvKbAmcQWHCSJcYysttgrTje14P)
+
+O seletor e o cadastro rápido já são os mesmos em Vendas e na nova manutenção. `/manutencoes/nova` renderiza `MaintenanceForm` em modo de criação, que monta `CustomerPicker` obrigatório. O formulário de vendas monta o mesmo componente com cliente opcional. Ambos usam a mesma ação de cadastro, as mesmas verificações de telefone e organização e o mesmo opt-in explícito de WhatsApp. A OS envia o `customer_id` confirmado à RPC existente quando o operador salva a manutenção. O fluxo rápido e a edição seguem conforme descrito acima, pois integram contratos diferentes da criação normal.
+
+A etapa acrescentou uma regressão em `apps/web/tests/fase-14a.test.cjs`. Ela renderiza a rota da nova manutenção, confirma que o botão **Novo cliente** é independente do envio da OS e verifica a ação de confirmação, incluindo cliente, organização, aparelho, defeito, estimativa, custo, garantia adicional e observações. As únicas alterações desta etapa são esse teste e este complemento. Não há componente ou migration adicional.
+
+No Edge em largura móvel, um teste sintético renderizou o formulário real de Manutenção com o seletor real e simulou as ações externas. Confirmou foco ao abrir e cancelar, ausência de rolagem horizontal, retenção dos campos após cancelamento, erro de cadastro com o painel aberto, seleção automática após sucesso e envio da OS somente pela confirmação normal. A garantia foi conferida nos campos de garantia adicional e o valor final pertence ao formulário de edição. A suíte terminou com **188 testes web e 90 testes SQL em PGlite**. O caso SQL de dez OS com o mesmo cliente foi reexecutado. Lint, tipos, build e verificação do diff passaram.
+
+O status final mantém as duas alterações desta etapa e os itens não rastreados preexistentes. A homologação autenticada em dispositivo físico e o ensaio em duas sessões simultâneas seguem pendentes. Os riscos residuais registrados acima continuam aplicáveis. Para homologar, siga o roteiro existente, incluindo cadastro/cancelamento com aparelho e defeito preenchidos, três OS para o mesmo cliente, regressão em Vendas, smartphone e tentativa de vínculo entre organizações.

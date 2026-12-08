@@ -528,3 +528,48 @@ test('indicador diferencia resultado zero, ausência de pares e resposta inváli
   assert.equal(parseMaintenanceProfit({ ...row, complete_count: 2 }), null);
   assert.equal(parseMaintenanceProfit(null), null);
 });
+
+test('nova manutenção renderiza o cadastro rápido compartilhado e envia o cliente selecionado apenas ao confirmar a OS', async () => {
+  const calls = [];
+  const client = { rpc(name, args) {
+    calls.push({ name, args });
+    return { maybeSingle: async () => ({ data: { order_id: 'ordem-confirmada' }, error: null }) };
+  } };
+  const load = loader(boundaries(client));
+  const NovaManutencaoPage = load('src/app/(dashboard)/manutencoes/nova/page.tsx').default;
+  const page = await NovaManutencaoPage();
+  const maintenance = React.Children.toArray(page.props.children).find(child => child.type?.name === 'MaintenanceForm');
+  const html = renderToStaticMarkup(page);
+  assert.match(html, /name="customer_id" value=""/);
+  assert.match(html, /Digite o nome ou telefone/);
+  assert.match(html, /<button type="button"[^>]*>Novo cliente<\/button>/);
+  assert.equal((html.match(/<form\b/g) ?? []).length, 1);
+  assert.equal(calls.length, 0);
+
+  await assert.rejects(maintenance.props.action({}, form({
+    request_id: maintenance.props.requestId,
+    customer_id: customerId,
+    model: 'A14',
+    reported_issue: 'Sem imagem',
+    estimated_price: '150,00',
+    maintenance_cost: '45,00',
+    additional_warranty_amount: '30',
+    additional_warranty_unit: 'days',
+    internal_notes: 'Aguardar autorização'
+  })), /REDIRECT:\/manutencoes\/ordem-confirmada/);
+  assert.equal(calls.length, 1);
+  const [{ name, args }] = calls;
+  assert.equal(name, 'create_maintenance_intake_v3');
+  assert.equal(args.p_customer_id, customerId);
+  assert.equal(args.p_customer_name, null);
+  assert.equal(args.p_customer_phone, null);
+  assert.equal(args.p_organization_id, org.id);
+  assert.equal(args.p_quick, false);
+  assert.equal(args.p_input.device.model, 'A14');
+  assert.equal(args.p_input.reported_issue, 'Sem imagem');
+  assert.equal(args.p_input.estimated_price, 150);
+  assert.equal(args.p_input.maintenance_cost, '45.00');
+  assert.equal(args.p_input.additional_warranty_amount, 30);
+  assert.equal(args.p_input.additional_warranty_unit, 'days');
+  assert.equal(args.p_input.internal_notes, 'Aguardar autorização');
+});
