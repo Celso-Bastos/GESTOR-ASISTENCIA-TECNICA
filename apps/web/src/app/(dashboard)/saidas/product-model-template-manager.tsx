@@ -55,6 +55,7 @@ function LockIndicator({ shown }: { shown?: boolean }) {
 
 function StockFields({
   template,
+  category,
   lockedFields,
   values,
   fieldError,
@@ -62,6 +63,7 @@ function StockFields({
   expand
 }: {
   template?: ProductModelTemplate;
+  category?: ProductCategory;
   lockedFields?: ReadonlySet<ReusableField>;
   values?: ProductActionState["values"];
   fieldError?: string;
@@ -73,6 +75,16 @@ function StockFields({
   return <details open={expand || undefined} className="rounded-md border border-line p-3 sm:col-span-2">
     <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-body">Estoque</summary>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      {(category ?? template?.category) === "cell_phone" && <>
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" name="phone_stock_controlled" defaultChecked={template?.phone_stock_controlled ?? Boolean(values?.phone_stock_controlled)} />
+          Controlar estoque deste celular
+        </label>
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" name="phone_replenishment_enabled" defaultChecked={template?.phone_replenishment_enabled ?? Boolean(values?.phone_replenishment_enabled)} />
+          Incluir nas sugestões de reposição
+        </label>
+      </>}
       {!template && <label className="grid gap-2 text-sm text-body"><span>Estoque inicial (opcional)<LockIndicator shown={lockedFields?.has("initial_stock")} /></span><input {...errorProps("initial_stock")} name="initial_stock" type="number" step={1} min={0} max={2147483647} defaultValue={String(values?.initial_stock ?? 0)} className={inputClass} /></label>}
       <label className="grid gap-2 text-sm text-body"><span>Estoque mínimo<LockIndicator shown={lockedFields?.has("minimum_stock")} /></span><input {...errorProps("minimum_stock")} name="minimum_stock" type="number" step={1} min={0} max={2147483647} defaultValue={template?.minimum_stock ?? String(values?.minimum_stock ?? 0)} className={inputClass} /></label>
       <label className="grid gap-2 text-sm text-body">
@@ -90,7 +102,7 @@ function StockFields({
         <span className="text-xs text-muted">Quantidade adicional sugerida para compra quando o estoque atingir o mínimo.</span>
       </label>
       <label className="grid gap-2 text-sm text-body"><span>Custo unitário (opcional)<LockIndicator shown={lockedFields?.has("unit_cost")} /></span><input {...errorProps("unit_cost")} name="unit_cost" inputMode="decimal" defaultValue={values ? String(values.unit_cost ?? "") : String(template?.unit_cost ?? "").replace(".", ",")} placeholder="4,00" className={inputClass} /></label>
-      {template && <p className="text-sm text-muted sm:col-span-2">Saldo atual: {template.stock_quantity} un. Para mudar a quantidade, use <Link className="text-accent underline" href={`/estoque/${template.id}?tipo=adjustment`}>Ajustar estoque</Link>.</p>}
+      {template && (template.category !== "cell_phone" || template.phone_stock_controlled) && <p className="text-sm text-muted sm:col-span-2">Saldo atual: {template.stock_quantity} un. Para mudar a quantidade, use <Link className="text-accent underline" href={`/estoque/${template.id}?tipo=adjustment`}>Ajustar estoque</Link>.</p>}
     </div>
   </details>;
 }
@@ -405,7 +417,7 @@ export function CreateTemplateForm({ inline }: { inline?: InlineProductCreation 
           </label>
           {inline && <input type="hidden" name="is_active" value="on" />}
 
-          <StockFields lockedFields={lockedFields} values={nativeState.values} fieldError={message.fieldError} errorId={errorId} expand={Boolean(inline)} />
+          <StockFields category={category} lockedFields={lockedFields} values={nativeState.values} fieldError={message.fieldError} errorId={errorId} expand={Boolean(inline)} />
         </fieldset>
         <StateMessage state={message} id={errorId} />
         <div className="grid gap-2 sm:flex sm:flex-wrap">

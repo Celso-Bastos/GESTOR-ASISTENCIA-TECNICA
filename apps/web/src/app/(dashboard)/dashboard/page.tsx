@@ -385,6 +385,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
             <option value="all">Todas as atividades</option>
             <option value="maintenance">{activityNames.maintenance}</option>
             <option value="accessories">{activityNames.accessories}</option>
+            <option value="phones">{activityNames.phones}</option>
           </select>
         </label>
 

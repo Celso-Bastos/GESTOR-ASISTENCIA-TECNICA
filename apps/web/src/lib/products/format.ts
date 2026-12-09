@@ -7,7 +7,8 @@ export const productCategories = [
   "cable",
   "case",
   "keyboard",
-  "other"
+  "other",
+  "cell_phone"
 ] as const;
 
 export type ProductCategory = (typeof productCategories)[number];
@@ -21,7 +22,8 @@ export const productCategoryLabels: Record<ProductCategory, string> = {
   cable: "Cabo",
   case: "Case",
   keyboard: "Teclado",
-  other: "Outro"
+  other: "Outro",
+  cell_phone: "Celulares"
 };
 
 export const productCategoryBasePrices: Record<ProductCategory, number | null> = {
@@ -33,7 +35,8 @@ export const productCategoryBasePrices: Record<ProductCategory, number | null> =
   cable: 15,
   case: 20,
   keyboard: null,
-  other: null
+  other: null,
+  cell_phone: null
 };
 
 export function formatProductCategoryLabel(category: ProductCategory | string) {
@@ -86,6 +89,16 @@ export function parseCurrencyInput(value: string | number | null | undefined) {
   const parsed = Number(normalized);
 
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+export function parsePhoneMoney(value: unknown): string | null {
+  const input = typeof value === "string" ? value.trim().replace(/^R\$\s*/i, "") : "";
+  const normalized = /^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(input)
+    ? input.replace(/\./g, "").replace(",", ".")
+    : input.replace(",", ".");
+  if (!/^\d{1,8}(\.\d{1,2})?$/.test(normalized)) return null;
+  const [whole, fraction = ""] = normalized.split(".");
+  return `${whole}.${fraction.padEnd(2, "0")}`;
 }
 
 export function currentMonthRange() {

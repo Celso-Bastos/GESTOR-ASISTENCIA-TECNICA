@@ -12,6 +12,7 @@ import {
 import {
   currentMonthRange,
   productCategories,
+  parsePhoneMoney,
   productCategoryLabels,
   type ProductCategory
 } from "@/lib/products/format";
@@ -45,6 +46,8 @@ export type ProductModelTemplate = {
   stock_quantity: number;
   minimum_stock: number;
   replenishment_extra: number;
+  phone_stock_controlled?: boolean;
+  phone_replenishment_enabled?: boolean;
   unit_cost: number | string | null;
   is_active: boolean;
   created_by: string | null;
@@ -54,11 +57,12 @@ export type ProductModelTemplate = {
 };
 
 export type OutflowProduct = Pick<ProductModelTemplate,
-  "id" | "category" | "model_name" | "default_price" | "stock_quantity" | "is_active"
+  "id" | "category" | "model_name" | "default_price" | "stock_quantity" | "is_active" | "phone_stock_controlled"
 >;
 
 export type ProductOutflow = {
   inventory_tracked: boolean;
+  acquisition_unit_cost?: number | string | null;
   id: string;
   organization_id: string;
   category: ProductCategory;
@@ -75,8 +79,8 @@ export type ProductOutflow = {
   updated_at: string | null;
   deleted_at: string | null;
   product_model_templates:
-    | Pick<ProductModelTemplate, "id" | "model_name">
-    | Array<Pick<ProductModelTemplate, "id" | "model_name">>
+    | Pick<ProductModelTemplate, "id" | "model_name" | "phone_stock_controlled" | "phone_replenishment_enabled" | "is_active" | "deleted_at">
+    | Array<Pick<ProductModelTemplate, "id" | "model_name" | "phone_stock_controlled" | "phone_replenishment_enabled" | "is_active" | "deleted_at">>
     | null;
   customers: LinkedOutflowCustomer | LinkedOutflowCustomer[] | null;
 };
@@ -99,9 +103,9 @@ export type RestockReport = {
 };
 
 const MODEL_TEMPLATE_SELECT =
-  "id, organization_id, category, model_name, default_price, stock_quantity, minimum_stock, replenishment_extra, unit_cost, is_active, created_by, created_at, updated_at, deleted_at";
+  "id, organization_id, category, model_name, default_price, stock_quantity, minimum_stock, replenishment_extra, phone_stock_controlled, phone_replenishment_enabled, unit_cost, is_active, created_by, created_at, updated_at, deleted_at";
 
-const OUTFLOW_PRODUCT_SELECT = "id, category, model_name, default_price, stock_quantity, is_active";
+const OUTFLOW_PRODUCT_SELECT = "id, category, model_name, default_price, stock_quantity, is_active, phone_stock_controlled";
 const PRODUCT_SEARCH_LIMIT = 20;
 const productSearchSchema = z.string().trim().min(1).max(120);
 
@@ -115,7 +119,7 @@ function normalizeCategorySearch(value: string) {
 }
 
 const OUTFLOW_SELECT =
-  "id, organization_id, category, model_template_id, custom_model_name, quantity, unit_price, total_price, sold_at, customer_id, notes, created_by, created_at, updated_at, deleted_at, inventory_tracked, product_model_templates(id, model_name), customers(id, name)";
+  "id, organization_id, category, model_template_id, custom_model_name, quantity, unit_price, total_price, sold_at, customer_id, notes, created_by, created_at, updated_at, deleted_at, inventory_tracked, acquisition_unit_cost, product_model_templates(id, model_name, phone_stock_controlled, phone_replenishment_enabled, is_active, deleted_at), customers(id, name)";
 
 function singleRelation<T>(value: T | T[] | null | undefined) {
   if (Array.isArray(value)) {
@@ -134,12 +138,16 @@ function modelTemplateFormValues(formData: FormData) {
     replenishment_extra: String(formData.get("replenishment_extra") ?? "0"),
     unit_cost: String(formData.get("unit_cost") ?? ""),
     initial_stock: String(formData.get("initial_stock") ?? "0"),
-    is_active: formData.get("is_active") === "on"
+    is_active: formData.get("is_active") === "on",
+    phone_stock_controlled: formData.get("phone_stock_controlled") === "on",
+    phone_replenishment_enabled: formData.get("phone_replenishment_enabled") === "on"
   };
 }
 
 function outflowFormValues(formData: FormData) {
   return {
+    request_id: String(formData.get("request_id") ?? ""),
+    acquisition_unit_cost: String(formData.get("acquisition_unit_cost") ?? ""),
     category: String(formData.get("category") ?? ""),
     model_template_id: String(formData.get("model_template_id") ?? ""),
     custom_model_name: String(formData.get("custom_model_name") ?? ""),
@@ -416,6 +424,11 @@ export async function createProductModelTemplateAction(
     };
   }
 
+  if (parsed.data.category === "cell_phone" && !parsed.data.phone_stock_controlled
+    && (parsed.data.phone_replenishment_enabled || parsed.data.initial_stock > 0)) {
+    return { error: "Ative o controle de estoque antes de definir saldo ou participar da reposição.", values };
+  }
+
   const duplicateLookup = {
     organizationId: context.organization.id,
     category: parsed.data.category,
@@ -445,6 +458,10 @@ export async function createProductModelTemplateAction(
     stock_quantity: parsed.data.initial_stock,
     minimum_stock: parsed.data.minimum_stock,
     replenishment_extra: parsed.data.replenishment_extra,
+      ...(parsed.data.category === "cell_phone" ? {
+        phone_stock_controlled: parsed.data.phone_stock_controlled,
+        phone_replenishment_enabled: parsed.data.phone_replenishment_enabled
+      } : {}),
     unit_cost: parsed.data.unit_cost ?? null,
     is_active: parsed.data.is_active,
     created_by: context.userId
@@ -496,7 +513,11 @@ export async function updateProductModelTemplateAction(
   }
 
   if (parsed.data.is_active) {
-    const duplicate = await findActiveTemplateDuplicate({
+    if (parsed.data.category === "cell_phone" && !parsed.data.phone_stock_controlled && parsed.data.phone_replenishment_enabled) {
+    return { error: "Ative o controle de estoque antes de participar da reposição.", values };
+  }
+
+  const duplicate = await findActiveTemplateDuplicate({
       organizationId: context.organization.id,
       category: parsed.data.category,
       modelName: parsed.data.model_name,
@@ -524,6 +545,10 @@ export async function updateProductModelTemplateAction(
       default_price: parsed.data.default_price ?? null,
       minimum_stock: parsed.data.minimum_stock,
       replenishment_extra: parsed.data.replenishment_extra,
+      ...(parsed.data.category === "cell_phone" ? {
+        phone_stock_controlled: parsed.data.phone_stock_controlled,
+        phone_replenishment_enabled: parsed.data.phone_replenishment_enabled
+      } : {}),
       unit_cost: parsed.data.unit_cost ?? null,
       is_active: parsed.data.is_active
     })
@@ -727,7 +752,7 @@ export async function createProductOutflowAction(
     return { error: context.error, values };
   }
 
-  const parsed = createProductOutflowSchema.safeParse(values);
+  const parsed = createProductOutflowSchema.safeParse({ ...values, unit_price: values.category === "cell_phone" ? Number(parsePhoneMoney(values.unit_price) ?? NaN) : values.unit_price });
 
   if (!parsed.success) {
     return {
@@ -766,9 +791,23 @@ export async function createProductOutflowAction(
     customModelName = null;
   }
 
+  const phoneSale = category === "cell_phone";
+  const phonePrice = phoneSale ? parsePhoneMoney(values.unit_price) : null;
+  const acquisitionCost = phoneSale ? parsePhoneMoney(values.acquisition_unit_cost) : null;
+  if (phoneSale && (parsed.data.quantity !== 1 || !phonePrice || (values.acquisition_unit_cost.trim() && !acquisitionCost))) {
+    return { error: "Informe preço e custo válidos, com até duas casas decimais, e registre um celular por venda.", values };
+  }
   const totalPrice = parsed.data.quantity * parsed.data.unit_price;
   const supabase = await createClient();
-  const { error } = await supabase.from("product_outflows").insert({
+  if (phoneSale && !z.string().uuid().safeParse(values.request_id).success) {
+    return { error: "Reabra o formulário para iniciar a venda.", values };
+  }
+  const { error } = phoneSale ? await supabase.rpc("register_phone_sale", {
+    p_organization_id: context.organization.id, p_request_id: values.request_id,
+    p_model_id: modelTemplateId, p_model_name: customModelName, p_unit_price: phonePrice,
+    p_acquisition_cost: acquisitionCost, p_sold_at: parsed.data.sold_at,
+    p_customer_id: parsed.data.customer_id ?? null, p_notes: parsed.data.notes ?? null
+  }) : await supabase.from("product_outflows").insert({
     organization_id: context.organization.id,
     category,
     model_template_id: modelTemplateId,
@@ -785,7 +824,8 @@ export async function createProductOutflowAction(
   if (error) {
     console.error("Erro ao criar saida de produto:", error);
     return {
-      error: "Nao foi possivel registrar a saida. Tente novamente.",
+      error: phoneSale && error.code === "23514" ? "Estoque insuficiente para este celular."
+        : phoneSale && error.code === "22023" ? error.message : "Nao foi possivel registrar a saida. Tente novamente.",
       values
     };
   }
@@ -813,7 +853,8 @@ export async function updateProductOutflowAction(
 
   const parsed = updateProductOutflowSchema.safeParse({
     id: outflowId,
-    ...values
+    ...values,
+    unit_price: values.category === "cell_phone" ? Number(parsePhoneMoney(values.unit_price) ?? NaN) : values.unit_price
   });
 
   if (!parsed.success) {
@@ -850,6 +891,12 @@ export async function updateProductOutflowAction(
     customModelName = null;
   }
 
+  const phoneSale = category === "cell_phone";
+  const phonePrice = phoneSale ? parsePhoneMoney(values.unit_price) : null;
+  const acquisitionCost = phoneSale ? parsePhoneMoney(values.acquisition_unit_cost) : null;
+  if (phoneSale && (parsed.data.quantity !== 1 || !phonePrice || (values.acquisition_unit_cost.trim() && !acquisitionCost))) {
+    return { error: "Informe preço e custo válidos, com até duas casas decimais, e registre um celular por venda.", values };
+  }
   const totalPrice = parsed.data.quantity * parsed.data.unit_price;
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -859,7 +906,8 @@ export async function updateProductOutflowAction(
       model_template_id: modelTemplateId,
       custom_model_name: customModelName,
       quantity: parsed.data.quantity,
-      unit_price: parsed.data.unit_price,
+      unit_price: phonePrice ?? parsed.data.unit_price,
+      ...(phoneSale ? { acquisition_unit_cost: acquisitionCost } : {}),
       total_price: totalPrice,
       sold_at: parsed.data.sold_at,
       customer_id: parsed.data.customer_id ?? null,
@@ -951,20 +999,23 @@ export async function getMonthlyRestockReport(input?: {
   }
 
   const supabase = await createClient();
-  let query = supabase
-    .from("product_outflows")
-    .select(OUTFLOW_SELECT)
-    .eq("organization_id", organization.id)
-    .is("deleted_at", null)
-    .gte("sold_at", bounds.start)
-    .lte("sold_at", bounds.end)
-    .limit(2000);
-
-  if (parsed.data.category) {
-    query = query.eq("category", parsed.data.category);
+  const pageSize = 500;
+  const data: ProductOutflow[] = [];
+  let error = null;
+  for (let offset = 0; ; offset += pageSize) {
+    let query = supabase.from("product_outflows").select(OUTFLOW_SELECT)
+      .eq("organization_id", organization.id).is("deleted_at", null)
+      .gte("sold_at", bounds.start).lte("sold_at", bounds.end)
+      .order("id").range(offset, offset + pageSize - 1);
+    if (parsed.data.category) query = query.eq("category", parsed.data.category);
+    const page = await query.returns<ProductOutflow[]>();
+    if (page.error) {
+      error = page.error;
+      break;
+    }
+    data.push(...(page.data ?? []));
+    if ((page.data?.length ?? 0) < pageSize) break;
   }
-
-  const { data, error } = await query.returns<ProductOutflow[]>();
 
   if (error) {
     console.error("Erro ao gerar relatorio de reposicao:", error);
@@ -980,7 +1031,12 @@ export async function getMonthlyRestockReport(input?: {
     };
   }
 
-  const rows = groupRestockOutflows(data ?? []).map(
+  const rows = groupRestockOutflows(data.filter(outflow => {
+    if (outflow.category !== "cell_phone") return true;
+    const model = singleRelation(outflow.product_model_templates);
+    return outflow.inventory_tracked && model?.phone_stock_controlled && model.phone_replenishment_enabled
+      && model.is_active && !model.deleted_at;
+  })).map(
     ({ category, model, quantity, total }) =>
       ({
         category,

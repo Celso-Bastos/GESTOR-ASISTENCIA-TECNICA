@@ -34,8 +34,9 @@ export async function getInventoryItems() {
   // Paginação explícita evita indicadores parciais pelo limite padrão do Supabase.
   for (let offset = 0; ; offset += 500) {
     const { data, error } = await supabase.from("product_model_templates")
-      .select("id, category, model_name, updated_at, stock_quantity, minimum_stock, replenishment_extra, unit_cost, default_price, is_active")
+      .select("id, category, model_name, updated_at, stock_quantity, minimum_stock, replenishment_extra, phone_stock_controlled, phone_replenishment_enabled, unit_cost, default_price, is_active")
       .eq("organization_id", organization.id).is("deleted_at", null)
+      .or("category.neq.cell_phone,phone_stock_controlled.eq.true")
       .order("id").range(offset, offset + 499).returns<InventoryItem[]>();
     if (error) {
       console.error("Erro ao carregar estoque:", error);

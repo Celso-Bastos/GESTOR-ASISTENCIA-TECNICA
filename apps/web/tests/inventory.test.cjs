@@ -1327,3 +1327,50 @@ test('cadastro de cliente descarta duplicata anterior e bloqueia escolha manual 
   await inFlight;
   assert.deepEqual(selected, [saved]);
 });
+
+test('venda de celular chama RPC idempotente com custo exato e aceita custo vazio ou zero', async () => {
+  const { parsePhoneMoney } = loader()('src/lib/products/format.ts');
+  assert.equal(parsePhoneMoney('1.250,75'), '1250.75');
+  assert.equal(parsePhoneMoney('920.50'), '920.50');
+  for (const value of ['1,001', '-1', '1e3', '1.2,00', 'Infinity']) assert.equal(parsePhoneMoney(value), null);
+  const rpc = [];
+  const { createProductOutflowAction } = loader({ ...boundaries({
+    rpc: async (name, args) => { rpc.push([name, args]); return { error: null }; }
+  }), 'next/navigation': { redirect(url) { throw new Error('REDIRECT:' + url); } } })(outflowDir + '/actions.ts');
+  const sale = { category: 'cell_phone', request_id: model, custom_model_name: 'Galaxy A15',
+    unit_price: '1.200,00', quantity: '1', sold_at: '2026-12-09' };
+  for (const acquisition_unit_cost of ['850,25', '0', '']) {
+    await assert.rejects(createProductOutflowAction({}, form({ ...sale, acquisition_unit_cost })), /REDIRECT:\/saidas/);
+  }
+  assert.deepEqual(rpc.map(([name, args]) => [name, args.p_request_id, args.p_unit_price, args.p_acquisition_cost]), [
+    ['register_phone_sale', model, '1200.00', '850.25'],
+    ['register_phone_sale', model, '1200.00', '0.00'],
+    ['register_phone_sale', model, '1200.00', null]
+  ]);
+  for (const extra of [{ quantity: '2' }, { acquisition_unit_cost: '1,999' }, { request_id: '' }]) {
+    assert.ok((await createProductOutflowAction({}, form({ ...sale, ...extra }))).error);
+  }
+  assert.equal(rpc.length, 3);
+});
+
+test('celulares entram na reposição somente com estoque e adesão explícita', () => {
+  const { getStockRestock } = loader()('src/lib/products/inventory.ts');
+  const phone = { ...item(), category: 'cell_phone', stock_quantity: 0 };
+  assert.equal(getStockRestock([phone]).length, 0);
+  assert.equal(getStockRestock([{ ...phone, phone_stock_controlled: true }]).length, 0);
+  assert.equal(getStockRestock([{ ...phone, phone_stock_controlled: true, phone_replenishment_enabled: true }]).length, 1);
+  assert.equal(getStockRestock([item()]).length, 1);
+});
+
+test('formulário de celular exibe custo e modo de estoque e limita a quantidade a uma unidade', () => {
+  const harness = clientHarness({});
+  const { ProductOutflowForm } = harness.load(outflowDir + '/product-outflow-form.tsx');
+  const phone = item({ category: 'cell_phone', default_price: '1200.00', phone_stock_controlled: true });
+  const html = renderToStaticMarkup(harness.render(ProductOutflowForm, {
+    initialTemplate: phone, requestId: model, today: '2026-12-09'
+  }));
+  assert.match(html, /name="acquisition_unit_cost"/);
+  assert.match(html, /name="request_id"/);
+  assert.match(html, /Venda com baixa de estoque/);
+  assert.match(html, /readonly=""[^>]*name="quantity"[^>]*value="1"/i);
+});

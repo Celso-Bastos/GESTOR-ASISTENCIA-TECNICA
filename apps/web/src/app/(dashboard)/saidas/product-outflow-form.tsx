@@ -1,5 +1,6 @@
 "use client";
 
+import { formatMaintenanceCents, moneyCents } from "@/lib/maintenance/maintenance-cost";
 import Link from "next/link";
 import type { CustomerPickerOption } from "../clientes/actions";
 import { CustomerPicker } from "@/components/customer-picker";
@@ -9,6 +10,7 @@ import {
   getSuggestedUnitPrice,
   formatCurrencyBRL,
   parseCurrencyInput,
+  parsePhoneMoney,
   productCategories,
   productCategoryLabels,
   type ProductCategory
@@ -26,6 +28,7 @@ import { OutflowProductDrawer, OutflowProductPicker } from "./outflow-product-pi
 type ProductOutflowFormProps = {
   templates?: ProductModelTemplate[];
   today: string;
+  requestId?: string;
   outflow?: ProductOutflow;
   customer?: CustomerPickerOption | null;
   initialTemplate?: OutflowProduct | null;
@@ -36,6 +39,7 @@ const initialState: ProductActionState = {};
 export function ProductOutflowForm({
   templates = [],
   today,
+  requestId,
   outflow,
   customer,
   initialTemplate
@@ -44,6 +48,7 @@ export function ProductOutflowForm({
     outflow ? updateProductOutflowAction.bind(null, outflow.id) : createProductOutflowAction,
     initialState
   );
+  const [saleRequestId] = useState(requestId);
   const [category, setCategory] = useState<ProductCategory>(
     (state.values?.category as ProductCategory) || outflow?.category || initialTemplate?.category || "screen_protector"
   );
@@ -59,15 +64,22 @@ export function ProductOutflowForm({
   const [customModelName, setCustomModelName] = useState(
     String(state.values?.custom_model_name ?? outflow?.custom_model_name ?? "")
   );
+  const [acquisitionCost, setAcquisitionCost] = useState(String(state.values?.acquisition_unit_cost ?? outflow?.acquisition_unit_cost ?? "").replace(".", ","));
   const [quantity, setQuantity] = useState(String(outflow?.quantity ?? 1));
   const [query, setQuery] = useState("");
   const [drawerName, setDrawerName] = useState<string | null>(null);
   const [selectionMessage, setSelectionMessage] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const editedUnitPrice = useRef(false);
+  const phoneSale = category === "cell_phone";
+  const fixedPhone = outflow?.category === "cell_phone";
+  const trackedPhone = outflow?.inventory_tracked ?? selectedTemplate?.phone_stock_controlled ?? false;
+  const phonePrice = moneyCents(parsePhoneMoney(unitPrice));
+  const phoneCost = moneyCents(parsePhoneMoney(acquisitionCost));
+  const gross = phonePrice === null || phoneCost === null ? null : phonePrice - phoneCost;
   const total = Number(quantity) * (parseCurrencyInput(unitPrice) ?? 0);
-  const previewQuantity = selectedTemplate && (!outflow || outflow.inventory_tracked) ? selectedTemplate.stock_quantity
-    + (outflow?.model_template_id === templateId ? outflow.quantity : 0) - Number(quantity) : null;
+  const previewQuantity = selectedTemplate && (phoneSale ? trackedPhone : !outflow || outflow.inventory_tracked) ? selectedTemplate.stock_quantity
+    + (outflow?.model_template_id === templateId ? outflow.quantity : 0) - (phoneSale ? 1 : Number(quantity)) : null;
   const activeTemplates = templates.filter((template) => template.is_active || template.id === outflow?.model_template_id);
 
   function applySuggestedPrice(value: ProductCategory, product?: OutflowProduct | null) {
@@ -99,19 +111,22 @@ export function ProductOutflowForm({
   const outflowForm = (
     <form action={action} className="grid w-full max-w-3xl gap-5">
       <div className="grid gap-4 rounded-md border border-line bg-surface p-4 shadow-sm sm:grid-cols-2 sm:p-5">
-        {!outflow && <input type="hidden" name="model_template_id" value={templateId} />}
+        {(!outflow || fixedPhone) && <input type="hidden" name="model_template_id" value={fixedPhone ? outflow.model_template_id ?? "" : templateId} />}
+        {!outflow && <input type="hidden" name="request_id" value={String(state.values?.request_id ?? saleRequestId ?? "")} />}
+        {fixedPhone && <input type="hidden" name="category" value="cell_phone" />}
 
         <label className="grid gap-2 text-sm font-medium text-body">
           Categoria/produto base
           <select
             className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
             name="category"
+            disabled={fixedPhone}
             onChange={(event) =>
               handleCategoryChange(event.target.value as ProductCategory)
             }
             value={category}
           >
-            {productCategories.map((item) => (
+            {productCategories.filter(item => !outflow || fixedPhone || item !== "cell_phone").map((item) => (
               <option key={item} value={item}>
                 {productCategoryLabels[item]}
               </option>
@@ -119,7 +134,7 @@ export function ProductOutflowForm({
           </select>
         </label>
 
-        {outflow ? <label className="grid gap-2 text-sm font-medium text-body">
+        {outflow && !fixedPhone ? <label className="grid gap-2 text-sm font-medium text-body">
           Usar produto na saida
           <select
             className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
@@ -128,7 +143,7 @@ export function ProductOutflowForm({
             value={templateId}
           >
             <option value="">Sem produto cadastrado</option>
-            {activeTemplates.map((template) => (
+            {activeTemplates.filter(template => template.category !== "cell_phone").map((template) => (
               <option key={template.id} value={template.id}>
                 {productCategoryLabels[template.category]} - {template.model_name}
               </option>
@@ -140,9 +155,10 @@ export function ProductOutflowForm({
           Modelo digitado
           <input
             className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
-            disabled={Boolean(templateId)}
+            disabled={Boolean(templateId || (fixedPhone && outflow.model_template_id))}
             maxLength={120}
             name="custom_model_name"
+            readOnly={fixedPhone}
             onChange={(event) => setCustomModelName(event.target.value)}
             placeholder="Ex.: iPhone 11, Turbo USB-C, Motorola Edge 40 Neo"
             value={customModelName}
@@ -153,7 +169,8 @@ export function ProductOutflowForm({
           Quantidade
           <input
             className="h-12 rounded-md border border-line-strong bg-surface px-3 text-base text-foreground outline-none transition focus:border-accent-border focus:ring-2 focus:ring-focus-soft sm:text-sm"
-            value={quantity}
+            value={phoneSale ? "1" : quantity}
+            readOnly={phoneSale}
             onChange={(event) => setQuantity(event.target.value)}
             min={1}
             name="quantity"
@@ -190,6 +207,14 @@ export function ProductOutflowForm({
           />
         </label>
 
+        {phoneSale && <label className="grid gap-2 text-sm font-medium text-body">
+          Custo de aquisição (R$)
+          <input name="acquisition_unit_cost" inputMode="decimal" value={acquisitionCost}
+            onChange={event => setAcquisitionCost(event.target.value)}
+            className="h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 focus-visible:ring-2 focus-visible:ring-focus" />
+          <span className="text-xs text-muted">Deixe em branco se o custo deste aparelho ainda for desconhecido.</span>
+        </label>}
+
         <CustomerPicker initialCustomer={customer ?? (outflow?.customer_id ? {
           id: outflow.customer_id, name: "Cliente indisponível", phone: null
         } : null)} />
@@ -209,8 +234,10 @@ export function ProductOutflowForm({
 
       {selectedTemplate && previewQuantity !== null && <p aria-live="polite" className="text-sm text-body">Estoque atual: {selectedTemplate.stock_quantity} un. · Saldo previsto: {previewQuantity} un. O saldo final será calculado pelo banco.</p>}
       {outflow && !outflow.inventory_tracked && <p className="rounded-md bg-warning-soft p-4 text-sm text-warning-strong">Saída histórica anterior ao controle de estoque. Editar ou cancelar este registro não altera o saldo atual.</p>}
-      {previewQuantity !== null && previewQuantity < 0 && <p role="alert" className="rounded-md border border-danger-line bg-danger-soft p-4 text-sm text-danger">ESTOQUE NEGATIVO: a saída será permitida, mas deixará uma divergência. Confira o estoque inicial ou faça um ajuste de contagem.</p>}
-      <p className="rounded-md bg-accent-soft p-4 text-lg font-semibold" aria-live="polite">Total: {Number.isFinite(total) ? formatCurrencyBRL(total) : "Revise quantidade e valor"}</p>
+      {phoneSale && <p className="text-sm text-body">{trackedPhone ? "Venda com baixa de estoque." : "Venda sem controle de estoque."} {gross !== null && `Resultado bruto: ${formatMaintenanceCents(gross)}.`}</p>}
+      {phoneSale && previewQuantity !== null && previewQuantity < 0 && <p role="alert" className="text-sm text-danger">Estoque insuficiente para este celular.</p>}
+      {!phoneSale && previewQuantity !== null && previewQuantity < 0 && <p role="alert" className="rounded-md border border-danger-line bg-danger-soft p-4 text-sm text-danger">ESTOQUE NEGATIVO: a saída será permitida, mas deixará uma divergência. Confira o estoque inicial ou faça um ajuste de contagem.</p>}
+      <p className="rounded-md bg-accent-soft p-4 text-lg font-semibold" aria-live="polite">Total: {phoneSale ? (phonePrice === null ? "Revise o preço" : formatMaintenanceCents(phonePrice)) : Number.isFinite(total) ? formatCurrencyBRL(total) : "Revise quantidade e valor"}</p>
       {state.success ? <p role="status" className="rounded-md bg-accent-soft p-3">{state.success}</p> : null}
       {state.error ? (
         <p role="alert" className="rounded-md border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">

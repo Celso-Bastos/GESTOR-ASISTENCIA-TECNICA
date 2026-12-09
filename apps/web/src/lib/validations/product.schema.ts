@@ -84,7 +84,9 @@ export const createProductModelTemplateSchema = z.object({
     .default(0),
   unit_cost: optionalMoney,
   initial_stock: z.coerce.number().int("O estoque inicial deve ser inteiro.").min(0).max(2147483647).default(0),
-  is_active: z.boolean().default(true)
+  is_active: z.boolean().default(true),
+  phone_stock_controlled: z.boolean().default(false),
+  phone_replenishment_enabled: z.boolean().default(false)
 });
 
 export const updateProductModelTemplateSchema =

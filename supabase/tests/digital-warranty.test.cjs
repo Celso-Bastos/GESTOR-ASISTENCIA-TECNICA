@@ -224,5 +224,69 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
   await db.exec("reset role; set role anon;");
   await assert.rejects(summary(),{code:'42501'});
   await db.exec("reset role;");
+
+  for (const file of ['0019_inventory_suppliers.sql','0021_add_product_replenishment_extra.sql','0022_receive_inventory_replenishment.sql',
+    '0023_limit_replenishment_receipt_to_suggestion.sql','0030_phone_sales.sql']) await db.exec(migration(file));
+  await q("update organization_members set role='owner' where organization_id=$1 and user_id=$2",[org,actor]);
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
+  const phone=randomUUID(), untracked=randomUUID();
+  await q(`insert into product_model_templates(id,organization_id,category,model_name,phone_stock_controlled,stock_quantity,unit_cost)
+    values($1,$2,'cell_phone','Galaxy A15',true,1,999),($3,$2,'cell_phone','Moto G54',false,0,null)`,[phone,org,untracked]);
+  const phoneSale=(key,modelId,cost='850.00',name=null)=>q(`select register_phone_sale($1,$2,$3,$4,1200,$5,'2026-12-05',null,null) as id`,[org,key,modelId,name,cost]);
+  const stock=async()=>(await q("select stock_quantity from product_model_templates where id=$1",[phone])).rows[0].stock_quantity;
+  const movements=async(key)=>(await q("select count(*)::int as n from inventory_movements where product_outflow_id=$1",[key])).rows[0].n;
+  const first=randomUUID(), avulsa=randomUUID(), catalogue=randomUUID();
+  await db.exec("set role authenticated;");
+  assert.equal((await phoneSale(first,phone)).rows[0].id,first);
+  assert.equal((await phoneSale(first,phone)).rows[0].id,first);
+  await assert.rejects(phoneSale(first,phone,'860.00'),{code:'22023'});
+  await assert.rejects(phoneSale(randomUUID(),phone),{code:'23514'});
+  await assert.rejects(phoneSale(randomUUID(),null,'0','galaxy a15'),{code:'22023'});
+  await assert.rejects(phoneSale(randomUUID(),null,'1.001','Outra venda'),{code:'22023'});
+  assert.equal(await stock(),0);
+  assert.equal(await movements(first),1);
+  await phoneSale(avulsa,null,'0','Sob encomenda');
+  await phoneSale(catalogue,untracked,null);
+  assert.equal(await movements(avulsa),0);
+  assert.equal(await movements(catalogue),0);
+  const finance=(await summary()).rows[0].items.find(item=>item.activity==='phones');
+  assert.deepEqual(finance,{
+    period:'current',activity:'phones',month:'2026-12',operations:3,priced:3,costed:2,complete:2,
+    revenue:'360000',cost:'85000',matchedRevenue:'240000',gross:'155000'
+  });
+
+  const matchingModel=randomUUID();
+  await db.exec("reset role;");
+  await q(`insert into product_model_templates(id,organization_id,category,model_name,phone_stock_controlled,stock_quantity)
+    values($1,$2,'cell_phone','Sob encomenda',true,1)`,[matchingModel,org]);
+  await db.exec("set role authenticated;");
+  await assert.rejects(phoneSale(randomUUID(),null,'0','Sob encomenda'),{code:'22023'});
+  await assert.rejects(q("update product_outflows set custom_model_name='Outro' where id=$1",[avulsa]),{code:'22023'});
+  const changed = await q("update product_outflows set unit_price=1100,acquisition_unit_cost=10 where id=$1 returning id",[avulsa]);
+  assert.equal(changed.rows[0].id,avulsa);
+  const canceled = await q("update product_outflows set deleted_at=now() where id=$1 returning id",[avulsa]);
+  assert.equal(canceled.rows[0].id,avulsa);
+  assert.equal(await movements(avulsa),0);
+  assert.equal((await q("select stock_quantity from product_model_templates where id=$1",[matchingModel])).rows[0].stock_quantity,1);
+  await q("update product_outflows set unit_price=1199.50,acquisition_unit_cost=900 where id=$1",[first]);
+  assert.equal(await movements(first),1);
+  assert.equal(await stock(),0);
+  await q("update product_outflows set deleted_at=now() where id=$1",[first]);
+  assert.equal(await movements(first),2);
+  assert.equal(await stock(),1);
+  await assert.rejects(q("update product_model_templates set phone_stock_controlled=false where id=$1",[phone]),{code:'22023'});
+
+  await q("update product_model_templates set minimum_stock=2 where id=$1",[phone]);
+  const receivePhone=()=>q(`select receive_inventory_replenishment($1,gen_random_uuid(),'cell_phone',null,false,null,
+    (select jsonb_build_array(jsonb_build_object('id',id,'quantity',1,'stock',stock_quantity,
+      'minimum',minimum_stock,'extra',replenishment_extra,'category',category,'updated_at',updated_at))
+      from product_model_templates where id=$2)) as result`,[org,phone]);
+  await assert.rejects(receivePhone(),{code:'40001'});
+  await q("update product_model_templates set phone_replenishment_enabled=true where id=$1",[phone]);
+  assert.deepEqual((await receivePhone()).rows[0].result,{products:1,units:1});
+  assert.equal(await stock(),2);
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[outsider]);
+  await assert.rejects(phoneSale(randomUUID(),phone),{code:'42501'});
+  await db.exec("reset role;");
  }finally{await db.close();}
 });

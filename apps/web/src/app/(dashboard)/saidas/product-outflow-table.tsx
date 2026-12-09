@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { formatMaintenanceCents, grossMaintenanceResult, moneyCents } from "@/lib/maintenance/maintenance-cost";
 import { formatCivilDateBR } from "@/lib/civil-date";
 import {
   deleteProductOutflowAction,
@@ -30,6 +31,17 @@ function getCustomerName(outflow: ProductOutflow) {
   const customer = singleRelation(outflow.customers);
 
   return customer?.name ?? "-";
+}
+
+function PhoneSaleDetails({ outflow }: { outflow: ProductOutflow }) {
+  if (outflow.category !== "cell_phone") return null;
+  const cost = moneyCents(outflow.acquisition_unit_cost);
+  const gross = grossMaintenanceResult(outflow.total_price, outflow.acquisition_unit_cost);
+  return <div className="text-sm font-normal text-muted">
+    <p>{outflow.inventory_tracked ? "Com controle de estoque" : "Sem controle de estoque"}</p>
+    <p>Custo: {cost === null ? "não informado" : formatMaintenanceCents(cost)}</p>
+    <p>Resultado bruto: {gross === null ? "—" : formatMaintenanceCents(gross)}</p>
+  </div>;
 }
 
 export function ProductOutflowTable({ outflows }: ProductOutflowTableProps) {
@@ -83,6 +95,7 @@ export function ProductOutflowTable({ outflows }: ProductOutflowTableProps) {
                 <dd className="mt-1 text-content">{getCustomerName(outflow)}</dd>
               </div>
             </dl>
+            <PhoneSaleDetails outflow={outflow} />
 
             <Link className="inline-flex min-h-11 items-center rounded-md border border-line-strong px-3 text-sm" href={`/saidas/${outflow.id}/editar`}>Editar</Link>
             <ProductActionButton
@@ -121,6 +134,7 @@ export function ProductOutflowTable({ outflows }: ProductOutflowTableProps) {
                   </td>
                   <td className="px-4 py-3 font-medium text-foreground">
                     {getOutflowModel(outflow)}
+                    <PhoneSaleDetails outflow={outflow} />
                   </td>
                   <td className="px-4 py-3 text-body">
                     {outflow.quantity}

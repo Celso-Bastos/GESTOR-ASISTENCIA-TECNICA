@@ -1,4 +1,4 @@
-export const activityNames = { maintenance: "Manutenções", accessories: "Vendas de acessórios" } as const;
+export const activityNames = { maintenance: "Manutenções", accessories: "Vendas de acessórios", phones: "Vendas de celulares" } as const;
 export type Activity = keyof typeof activityNames;
 export type FinancialFilter = Activity | "all";
 
@@ -20,7 +20,7 @@ export type FinancialBucket = FinancialTotals & {
 };
 
 export function financialFilter(value: unknown): FinancialFilter {
-  return value === "maintenance" || value === "accessories" ? value : "all";
+  return value === "maintenance" || value === "accessories" || value === "phones" ? value : "all";
 }
 
 function isCount(value: unknown): value is number {

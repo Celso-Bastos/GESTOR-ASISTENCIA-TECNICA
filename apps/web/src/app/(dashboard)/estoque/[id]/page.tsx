@@ -26,10 +26,13 @@ export default async function InventoryProductPage({ params, searchParams }: {
   const type = tipo === "adjustment" || tipo === "opening_balance" ? tipo : "entry";
   const supabase = await createClient();
   const { data: item, error } = await supabase.from("product_model_templates")
-    .select("id, category, model_name, stock_quantity, minimum_stock, replenishment_extra, unit_cost, default_price, is_active")
+    .select("id, category, model_name, stock_quantity, minimum_stock, replenishment_extra, phone_stock_controlled, phone_replenishment_enabled, unit_cost, default_price, is_active")
     .eq("id", id).eq("organization_id", organization.id).is("deleted_at", null).maybeSingle<InventoryItem>();
   if (error) return <InventoryProductError message={getInventoryErrorMessage(error, "Não foi possível carregar o produto. Tente novamente.")} />;
   if (!item) notFound();
+  if (item.category === "cell_phone" && !item.phone_stock_controlled) {
+    return <InventoryProductError message="Este modelo de celular não usa controle de estoque." />;
+  }
   const { data: opening, error: openingError } = await supabase.from("inventory_movements").select("id")
     .eq("organization_id", organization.id).eq("product_model_template_id", id).eq("movement_type", "opening_balance").maybeSingle();
   if (openingError) return <InventoryProductError message={getInventoryErrorMessage(openingError, "Não foi possível conferir o estoque inicial. Tente novamente.")} />;

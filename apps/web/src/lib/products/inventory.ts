@@ -8,6 +8,8 @@ export type InventoryItem = {
   stock_quantity: number;
   updated_at?: string | null;
   minimum_stock: number;
+  phone_stock_controlled?: boolean;
+  phone_replenishment_enabled?: boolean;
   replenishment_extra: number;
   unit_cost: number | string | null;
   default_price: number | string | null;
@@ -31,7 +33,8 @@ export function getStockStatus(quantity: number, minimum: number) {
 }
 
 function needsRestock(item: InventoryItem) {
-  return item.is_active && item.stock_quantity <= item.minimum_stock;
+  return item.is_active && item.stock_quantity <= item.minimum_stock
+    && (item.category !== "cell_phone" || (item.phone_stock_controlled === true && item.phone_replenishment_enabled === true));
 }
 
 export function getInventorySummary(items: InventoryItem[]) {

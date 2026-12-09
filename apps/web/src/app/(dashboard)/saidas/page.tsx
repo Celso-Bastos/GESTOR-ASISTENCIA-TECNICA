@@ -42,7 +42,7 @@ export default async function SaidasPage({ searchParams }: SaidasPageProps) {
             Saidas/Vendas
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Registre vendas de acessórios e acompanhe as saídas integradas ao estoque.
+            Registre vendas de celulares e acessórios e acompanhe as saídas integradas ao estoque.
           </p>
         </div>
 

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { getInitialOutflowProduct } from "../actions";
 import { ProductOutflowForm } from "../product-outflow-form";
 
@@ -21,14 +22,14 @@ export default async function NovaSaidaPage({ searchParams }: { searchParams?: P
           Nova saida
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-          Registre uma venda de película, case, carregador, fone, cabo ou
-          outro acessorio.
+          Registre uma venda de celular ou acessório.
         </p>
       </div>
 
       <ProductOutflowForm
         initialTemplate={initialTemplate}
         today={today}
+        requestId={randomUUID()}
       />
     </section>
   );
