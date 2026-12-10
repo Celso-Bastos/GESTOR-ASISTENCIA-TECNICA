@@ -2,6 +2,7 @@ import { formatCivilDateBR } from "@/lib/civil-date";
 import Link from "next/link";
 import type { ElementType } from "react";
 import { activityNames, financialFilter } from "@/lib/dashboard/financial-summary";
+import { RecentActivity } from "./recent-activity";
 import { FinancialSummary } from "./financial-summary";
 import {
   AlertTriangle,
@@ -404,6 +405,8 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       </div>
 
       <FinancialSummary buckets={metrics.financial} activity={activity} />
+
+      <RecentActivity />
 
       <DashboardBlock title="Operacao de manutencoes" error={metrics.errors.operations}>
         <SectionTitle

@@ -603,3 +603,71 @@ test('comparação de faturamento exige receita informada em ambos os períodos'
     assert.match(html, /R\$\s*200,00/);
   }
 });
+
+test('atividades recentes consultam cinco registros por organização com ordenação e erros independentes', async () => {
+  const calls = [];
+  let rejectSales = false;
+  const client = { from(table) {
+    const filters = [];
+    const call = { table, filters };
+    calls.push(call);
+    const q = {
+      select(columns) { call.columns = columns; return this; },
+      eq(...args) { filters.push(['eq', ...args]); return this; },
+      is(...args) { filters.push(['is', ...args]); return this; },
+      order(...args) { filters.push(['order', ...args]); return this; },
+      limit(n) { call.limit = n; return this; },
+      async returns() {
+        if (rejectSales && table === 'product_outflows') throw new Error('simulated');
+        return { data: Array.from({ length: 7 }, (_, i) => ({ id: 7 - i })).slice(0, call.limit) };
+      }
+    };
+    return q;
+  }};
+  const {getRecentMaintenance, getRecentSales} = loader(boundaries(client))('src/lib/dashboard/recent-activity.ts');
+  const [maintenance, sales] = await Promise.all([getRecentMaintenance(), getRecentSales()]);
+  assert.deepEqual(maintenance.rows.map(row => row.id), [7, 6, 5, 4, 3]);
+  assert.deepEqual(sales.rows.map(row => row.id), [7, 6, 5, 4, 3]);
+  assert.deepEqual(calls.map(call => call.table), ['maintenance_orders', 'product_outflows']);
+  for (const call of calls) {
+    assert.equal(call.limit, 5);
+    assert.doesNotMatch(call.columns, /\*|phone|address|notes/);
+    assert.deepEqual(call.filters, [
+      ['eq', 'organization_id', org.id], ['is', 'deleted_at', null],
+      ['eq', 'customers.organization_id', org.id], ['is', 'customers.deleted_at', null],
+      ['eq', call.table === 'maintenance_orders' ? 'devices.organization_id' : 'product_model_templates.organization_id', org.id],
+      ['order', 'created_at', { ascending: false, nullsFirst: false }], ['order', 'id', { ascending: false }]
+    ]);
+  }
+  rejectSales = true;
+  assert.equal((await getRecentMaintenance()).failed, false);
+  assert.deepEqual(await getRecentSales(), { rows: [], failed: true });
+  const blocked = boundaries({ from() { assert.fail('consulta sem organização autorizada'); } });
+  blocked['@/lib/organization/queries'].requireOrganization = async () => { throw new Error('REDIRECT:/login'); };
+  await assert.rejects(loader(blocked)('src/lib/dashboard/recent-activity.ts').getRecentSales(), /REDIRECT/);
+});
+
+test('painéis recentes mostram OS, venda de celular, data civil, navegação e estados', () => {
+  const { RecentActivity, RecentMaintenanceList, RecentSalesList } = loader(boundaries(queryClient(() => ({ data: [] }))))(
+    'src/app/(dashboard)/dashboard/recent-activity.tsx'
+  );
+  const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
+  const os = render(RecentMaintenanceList, { failed: false, rows: [
+    { id: 'os', order_number: '0124', status: 'pronto_para_entrega', created_at: '2026-12-11T01:30:00Z',
+      devices: { brand: 'Samsung', model: 'Galaxy A15' }, customers: null }
+  ] });
+  for (const expected of [/OS #0124/, /Galaxy A15/, /Cliente não informado/, /10\/12\/2026/, /\/manutencoes\/os/, /Pront/]) assert.match(os, expected);
+  const sale = render(RecentSalesList, { failed: false, rows: [
+    { id: 'venda', category: 'cell_phone', custom_model_name: 'Galaxy A16', quantity: 1, total_price: 1200,
+      sold_at: '2026-12-09', customers: { name: 'João' }, product_model_templates: null }
+  ] });
+  for (const expected of [/Celulares/, /Galaxy A16/, /João/, /09\/12\/2026/, /\/saidas\/venda\/editar/, /R\$\s*1\.200,00/]) assert.match(sale, expected);
+  assert.match(render(RecentSalesList, { rows: [], failed: true }), /role="alert".*carregar as saídas/);
+  assert.match(render(RecentMaintenanceList, { rows: [], failed: false }), /Nenhuma manutenção cadastrada/);
+  const heading = render(RecentActivity);
+  assert.match(heading, /Carregando manutenções recentes/);
+  assert.match(heading, /Carregando saídas recentes/);
+  assert.match(heading, /qualquer período financeiro/);
+  assert.match(heading, /href="\/manutencoes"/);
+  assert.match(heading, /href="\/saidas"/);
+});
