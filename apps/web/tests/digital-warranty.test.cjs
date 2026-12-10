@@ -34,13 +34,13 @@ test('modelo inclui as dez condições, preserva garantia legal e valida os dado
  assert.match(term(30,'days'),/30 dias de garantia/);
  assert.match(term(0,'months'),/Não foi oferecida garantia contratual adicional/);
  assert.match(term(0,'months'),/90 dias/);
- assert.match(term(null,null),/será definido na ordem de serviço/);
+ assert.match(term(null,null),/Não consta nesta ordem de serviço/);
  assert.doesNotMatch(term(null,null),/3 meses de garantia/);
  assert.equal(model.signatureStrokes.safeParse([[[0,0],[0,0]]]).success,false);
  assert.equal(model.signatureStrokes.safeParse([[[0,0],[800,400]]]).success,true);
 });
 test('PDF A4 com assinatura é determinístico para recuperação do upload',async()=>{
- const doc=model.buildDigitalWarranty(source,'Troca da tela e conferência do aparelho. '.repeat(15),'Tela de reposição.');
+ const doc=model.buildDigitalWarranty({...source,additionalAmount:null,additionalUnit:null},'Troca da tela e conferência do aparelho. '.repeat(15),'Tela de reposição.');
  const args=[doc,'eb945853-5018-4c8e-aca3-afb878c593a2','Cliente Fictício','2026-12-07T13:00:00Z',[[[12,300],[300,650],[650,120],[880,530]]]];
  const first=await createWarrantyPdf(...args);
  const second=await createWarrantyPdf(...args);
@@ -193,4 +193,115 @@ test('prazo adicional distingue ausência, limpeza, zero e edição sem alteraç
  for(const value of [input('1.5'),input('-1'),input('61'),input('1826','days'),input('3','years')]) {
   assert.throws(()=>readAdditionalWarranty(form(value)));
  }
+});
+
+test('emissão aceita prazo vazio, zero ou positivo e recusa pares inconsistentes',async t=>{
+ const before=process.env.NEXT_PUBLIC_APP_URL;
+ process.env.NEXT_PUBLIC_APP_URL='https://example.com';
+ t.after(()=>{if(before===undefined)delete process.env.NEXT_PUBLIC_APP_URL;else process.env.NEXT_PUBLIC_APP_URL=before;});
+ const order='eb945853-5018-4c8e-aca3-afb878c593a2';
+ let current;
+ const requests=[];
+ const {prepareDigitalWarranty}=load('digital-warranty-actions',{
+  'next/cache':{revalidatePath(){}},
+  '@/lib/auth/queries':{requireAuth:async()=>({id:order})},
+  '@/lib/organization/queries':{requireOrganization:async()=>({id:order})},
+  '@/lib/supabase/admin':{createAdminClient:()=>({rpc:async(name,args)=>{
+   if(name==='digital_warranty_source')return {data:current};
+   requests.push(args);return {data:order};
+  }})},
+  './digital-warranty-server':{hashWarrantySecret:()=> 'test-hash'}
+ });
+ const form=new FormData();
+ form.set('service','Reparo da tela');
+ for(const [amount,unit] of [[null,null],[0,'months'],[3,'months'],[30,'days']]){
+  current={...source,status:'entregue',additionalAmount:amount,additionalUnit:unit};
+  const result=await prepareDigitalWarranty(order,form);
+  assert.match(result.link,/^https:\/\/example\.com\/assinar-garantia#/);
+  assert.equal(requests.at(-1).p_source.additionalAmount,amount);
+  assert.equal(requests.at(-1).p_document.version,2);
+ }
+ for(const [amount,unit] of [[3,null],[null,'months'],[61,'months'],[1,'weeks']]){
+  current={...source,status:'entregue',additionalAmount:amount,additionalUnit:unit};
+  assert.match((await prepareDigitalWarranty(order,form)).error,/Revise o prazo/);
+ }
+ assert.equal(requests.length,4);
+});
+
+test('painel permite emitir com prazo vazio e distingue link válido e prazo alterado',()=>{
+ const React=require('react');
+ const {renderToStaticMarkup}=require('react-dom/server');
+ const file=readFileSync(path.join(__dirname,'../src/components/digital-warranty-admin.tsx'),'utf8');
+ const {outputText}=ts.transpileModule(file,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}});
+ const mod={exports:{}};
+ new Function('module','exports','require',outputText)(mod,mod.exports,name=>
+  name==='@/lib/maintenance/digital-warranty' ? model : name.endsWith('digital-warranty-actions') ? {} : require(name));
+ const show=(amount,history=[])=>renderToStaticMarkup(React.createElement(mod.exports.DigitalWarrantyOrder,{
+  order:'test',eligible:true,loadError:false,additionalAmount:amount,additionalUnit:amount===null?null:'months',history
+ }));
+ const item={id:'test',documentVersion:'2',additionalAmount:null,additionalUnit:null,prepared_at:'2026-12-10T12:00:00Z'};
+ assert.match(show(null),/Preparar termo e link/);
+ assert.match(show(null,[item]),/Aguardando assinatura/);
+ assert.match(show(3,[item]),/Prazo alterado/);
+ assert.match(show(null,[{...item,documentVersion:null}]),/Versão anterior/);
+ assert.match(show(3,[{...item,signed_at:'2026-12-10T12:00:00Z'}]),/Assinado/);
+});
+
+test('API pública abre termo sem prazo e permite assinar e recuperar a cópia',async()=>{
+ const token='A'.repeat(43), copy='B'.repeat(43);
+ const hash=value=>createHash('sha256').update(value).digest('hex');
+ const snapshot={...source,revision:'r1',additionalAmount:null,additionalUnit:null};
+ let current={...snapshot};
+ let row={id:'term',organization_id:'org',order_id:'order',source:snapshot,document:model.buildDigitalWarranty(snapshot,'Reparo','')};
+ let signed=false;
+ const client={
+  async rpc(name,args){
+   if(name==='allow_digital_warranty_request')return {data:true};
+   if(name==='digital_warranty_source')return {data:current};
+   assert.equal(name,'sign_digital_warranty');
+   assert.equal(args.p_hash,hash(token));
+   assert.equal(args.p_copy,hash(copy));
+   if(current.additionalAmount!==snapshot.additionalAmount || current.additionalUnit!==snapshot.additionalUnit)return {data:null};
+   signed=true;
+   return {data:row.id};
+  },
+  from(name){
+   assert.equal(name,'digital_warranty_requests');
+   const filters={};
+   const query={
+    select(){return this;},eq(key,value){filters[key]=value;return this;},
+    is(){return this;},gt(){return this;},gte(){return this;},
+    async maybeSingle(){
+     const matches=filters.copy_hash ? signed&&filters.copy_hash===hash(copy) : !signed&&filters.token_hash===hash(token);
+     return {data:matches?row:null};
+    }
+   };
+   return query;
+  }
+ };
+ const file=readFileSync(path.join(__dirname,'../src/app/api/garantia-digital/route.ts'),'utf8');
+ const {outputText}=ts.transpileModule(file,{compilerOptions:{module:ts.ModuleKind.CommonJS}});
+ const mod={exports:{}};
+ const mocks={'next/server':{after(){}},'@/lib/supabase/admin':{createAdminClient:()=>client},
+  '@/lib/maintenance/digital-warranty':model,'@/lib/maintenance/additional-warranty':load('additional-warranty'),
+  '@/lib/maintenance/digital-warranty-server':{hashWarrantySecret:hash,warrantyPdfLink:async()=> 'https://example.com/fixture.pdf'}};
+ new Function('module','exports','require',outputText)(mod,mod.exports,name=>mocks[name]??require(name));
+ const send=(action,args)=>mod.exports.POST(new Request('https://example.com/api/garantia-digital',{
+  method:'POST',headers:{origin:'https://example.com'},body:JSON.stringify({action,...args})
+ }));
+ const read=()=>send('read',{token});
+ const sign=()=>send('sign',{token,copy,accepted:true,signer:'Cliente',strokes:[[[0,0],[80,80]]]});
+ const opened=await read();
+ assert.equal(opened.status,200);
+ assert.deepEqual((await opened.json()).document,row.document);
+ row={...row,document:{...row.document,version:1}};
+ assert.equal((await read()).status,409);
+ row={...row,document:{...row.document,version:2}};
+ current={...current,additionalAmount:3,additionalUnit:'months'};
+ assert.equal((await read()).status,409);
+ assert.equal((await sign()).status,409);
+ current={...snapshot};
+ assert.deepEqual(await (await sign()).json(),{signed:true});
+ assert.equal((await read()).status,404);
+ assert.deepEqual(await (await send('copy',{copy})).json(),{url:'https://example.com/fixture.pdf'});
 });

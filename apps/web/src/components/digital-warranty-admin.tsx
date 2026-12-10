@@ -32,7 +32,7 @@ export function DigitalWarrantySettingsForm({initial,editable}:{initial:Partial<
  </section>;
 }
 
-export type WarrantyHistoryItem={id:string;expired:boolean;prepared_at:string;expires_at:string;revoked_at:string|null;signed_at:string|null;pdf_at:string|null;pdf_hash:string|null;manual_sent_at:string|null;phone:string|null;additionalAmount:number|null;additionalUnit:string|null};
+export type WarrantyHistoryItem={id:string;expired:boolean;prepared_at:string;expires_at:string;revoked_at:string|null;signed_at:string|null;pdf_at:string|null;pdf_hash:string|null;manual_sent_at:string|null;phone:string|null;additionalAmount:number|null;additionalUnit:string|null;documentVersion:string|null};
 const when=(date:string)=>new Intl.DateTimeFormat("pt-BR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Sao_Paulo"}).format(new Date(date));
 function whatsApp(phone:string|null,message:string){
  const digits=phone?.replace(/\D/g,"")??"";
@@ -75,12 +75,13 @@ export function DigitalWarrantyOrder({order,eligible,history,loadError,additiona
  return <section className="grid gap-3 rounded-md border border-line bg-surface p-4" aria-label="Termo de garantia digital">
   <h2 className="text-lg font-semibold">Termo de garantia digital</h2>
   {loadError && <p role="alert">Não foi possível carregar os termos.</p>}
-  {eligible && additionalAmount != null && additionalUnit && !loadError ? <form action={prepare} className="grid gap-2">
+  {eligible && !loadError && <form action={prepare} className="grid gap-2">
    <label className="grid gap-1">Serviço realizado<textarea name="service" minLength={3} maxLength={600} className={field} required /></label>
    <label className="grid gap-1">Peças substituídas (opcional)<input name="parts" maxLength={400} className={field}/></label>
    {pendingItem&&!link&&<p className="text-sm">Para emitir outro link, prepare uma nova solicitação. O link anterior será revogado.</p>}
    <button className={button+" w-fit"} disabled={pending}>{pendingItem?"Preparar novo link":"Preparar termo e link"}</button>
-  </form> : <p className="text-sm">{eligible ? "Registre a garantia contratual adicional na OS antes de emitir o termo. Informe zero se não houver extensão." : "Emita o termo após concluir a OS."}</p>}
+  </form>}
+  {!eligible && !loadError && <p className="text-sm">Emita o termo após concluir a OS.</p>}
   {link && <div className="grid gap-2">
    <label className="grid gap-1">Link de assinatura<input className={field} readOnly value={link} onFocus={e=>e.currentTarget.select()} /></label>
    <div className="flex flex-wrap gap-2">
@@ -90,7 +91,7 @@ export function DigitalWarrantyOrder({order,eligible,history,loadError,additiona
   </div>}
   {!history.length&&!loadError&&<p>Nenhum termo preparado.</p>}
   <ul className="grid gap-3">{history.map(item=>{
-   const status=item.signed_at?"Assinado":item.revoked_at?"Revogado":item.expired?"Expirado":item.additionalAmount == null || item.additionalAmount!==additionalAmount || item.additionalUnit!==additionalUnit?"Prazo alterado ou não confirmado. Gere outro link.":"Aguardando assinatura";
+   const status=item.signed_at?"Assinado":item.revoked_at?"Revogado":item.expired?"Expirado":item.documentVersion!=="2"?"Versão anterior. Gere outro link.":item.additionalAmount!==additionalAmount || item.additionalUnit!==additionalUnit?"Prazo alterado. Gere outro link.":"Aguardando assinatura";
    const chat=whatsApp(item.phone,"Segue o termo de garantia da sua ordem de serviço.");
    return <li className="grid gap-2 rounded border border-line p-3" key={item.id}>
     <strong>{status}</strong><p className="text-sm">Preparado em {when(item.prepared_at)}{item.signed_at&&" · Assinado em "+when(item.signed_at)}</p>

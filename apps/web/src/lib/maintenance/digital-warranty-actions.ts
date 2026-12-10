@@ -6,6 +6,7 @@ import { requireAuth } from "@/lib/auth/queries";
 import { requireOrganization } from "@/lib/organization/queries";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildDigitalWarranty,warrantySettings,type WarrantySource } from "./digital-warranty";
+import { isValidAdditionalWarranty } from "./additional-warranty";
 import { createWarrantyPdf } from "./digital-warranty-pdf";
 import { hashWarrantySecret,warrantyPdfLink,type WarrantyRequest } from "./digital-warranty-server";
 
@@ -31,7 +32,8 @@ export async function prepareDigitalWarranty(orderId:string,form:FormData) {
  const source=result.data as WarrantySource|null;
  if(!source?.customer || ["Cliente não informado","Cliente sem nome"].includes(source.customer) || !source.model || !["pronto_para_entrega","entregue"].includes(source.status))
   return {error:"Confira a configuração do termo e os dados do cliente e do aparelho na OS concluída."};
- if(source.additionalAmount == null || !source.additionalUnit) return {error:"Defina na OS a garantia contratual adicional. Informe zero para confirmar que não há extensão."};
+ if(!isValidAdditionalWarranty(source.additionalAmount,source.additionalUnit))
+  return {error:"Revise o prazo de garantia contratual adicional na OS."};
  const document=buildDigitalWarranty(source,parse.data.service,parse.data.parts);
  try { await createWarrantyPdf(document,randomUUID(),source.customer,new Date().toISOString(),[]); }
  catch { return {error:"O termo contém caracteres que o PDF não consegue exibir. Revise os campos."}; }

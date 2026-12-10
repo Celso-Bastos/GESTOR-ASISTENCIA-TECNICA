@@ -88,9 +88,30 @@ test('0025 preserva snapshot, revoga, serializa reenvio e restringe documentos',
     "select prepare_digital_warranty($1,$2,$3,$4,$5,$6) as id",[org,order,actor,hash,await source(),{version}]
   )).rows[0].id;
   await assert.rejects(newTerm('0'.repeat(64)),/Defina na OS/);
+
+  const historical=(await q("select to_jsonb(r) as snapshot from digital_warranty_requests r where id=$1",[id])).rows[0].snapshot;
+  await db.exec(migration('0031_optional_additional_warranty.sql'));
+  const empty='1'.repeat(64), stale='2'.repeat(64);
+  await assert.rejects(newTerm(empty,1),/versão atualizada/);
+  const blankId=await newTerm(empty);
+  assert.equal(await sign(empty,'5'.repeat(64)),blankId);
+  const blank=(await q("select source, signed_at from digital_warranty_requests where id=$1",[blankId])).rows[0];
+  assert.equal(blank.source.additionalAmount,null);
+  assert.equal(blank.source.additionalUnit,null);
+  assert.ok(blank.signed_at);
+  await newTerm(stale);
+  const inconsistent={...await source(),additionalAmount:3,additionalUnit:null};
+  await assert.rejects(q("select prepare_digital_warranty($1,$2,$3,$4,$5,$6)",
+    [org,order,actor,'3'.repeat(64),inconsistent,{version:2}]),{code:'40001'});
+  await q("update maintenance_orders set additional_warranty_amount=3,additional_warranty_unit='months' where id=$1",[order]);
+  assert.equal(await sign(stale),null);
+  await newTerm('3'.repeat(64));
+  await q("update maintenance_orders set additional_warranty_amount=30,additional_warranty_unit='days' where id=$1",[order]);
+  await newTerm('4'.repeat(64));
+  assert.deepEqual((await q("select to_jsonb(r) as snapshot from digital_warranty_requests r where id=$1",[id])).rows[0].snapshot,historical);
   await q("update maintenance_orders set additional_warranty_amount=0,additional_warranty_unit='months' where id=$1",[order]);
   assert.equal((await source()).additionalAmount,0);
-  await assert.rejects(newTerm('0'.repeat(64),1),/Defina na OS/);
+  await assert.rejects(newTerm('0'.repeat(64),1),/versão atualizada/);
   await newTerm('0'.repeat(64));
   await q("update maintenance_orders set additional_warranty_amount=6 where id=$1",[order]);
   assert.equal(await sign('0'.repeat(64),'7'.repeat(64)),null);

@@ -41,7 +41,7 @@ export function buildDigitalWarranty(source: WarrantySource, service: string, pa
    "Para produtos e serviços duráveis, o prazo legal para reclamar de vícios aparentes ou de fácil constatação é de 90 dias, contado da entrega efetiva do produto ou do término do serviço, conforme aplicável. Para vício oculto, a contagem começa quando o defeito se torna evidente."]},
   {title:"Garantia contratual adicional",lines:[
    source.additionalAmount == null || !source.additionalUnit
-    ? "O prazo adicional será definido na ordem de serviço."
+    ? "Não consta nesta ordem de serviço prazo de garantia contratual adicional. A garantia legal e os demais direitos do consumidor permanecem preservados."
     : source.additionalAmount === 0
       ? "Não foi oferecida garantia contratual adicional. A garantia legal e os demais direitos do consumidor permanecem preservados."
       : additionalWarrantyLabel(source.additionalAmount,source.additionalUnit)+" de garantia contratual adicional, contada após o prazo legal aplicável, para o serviço e as peças fornecidas nesta OS. Essa extensão não reduz a garantia legal."]},

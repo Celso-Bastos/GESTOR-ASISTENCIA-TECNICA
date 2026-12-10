@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isValidAdditionalWarranty } from "@/lib/maintenance/additional-warranty";
 import { signatureStrokes } from "@/lib/maintenance/digital-warranty";
 import { hashWarrantySecret,warrantyPdfLink,type WarrantyRequest } from "@/lib/maintenance/digital-warranty-server";
 const secret=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -65,8 +66,8 @@ export async function POST(request:Request) {
    .is("revoked_at",null).is("signed_at",null).gt("expires_at",new Date().toISOString()).maybeSingle<WarrantyRequest>();
   if(!data) return reply({error:"Link indisponível. Solicite outro à assistência."},404);
   const {data:source}=await admin.rpc("digital_warranty_source",{p_org:data.organization_id,p_order:data.order_id});
-  if(!source || source.revision!==data.source.revision ||
-    data.source.additionalAmount == null || !data.source.additionalUnit ||
+  if(!source || data.document.version!==2 || source.revision!==data.source.revision ||
+    !isValidAdditionalWarranty(data.source.additionalAmount,data.source.additionalUnit) ||
     source.additionalAmount!==data.source.additionalAmount || source.additionalUnit!==data.source.additionalUnit ||
     Object.keys(data.source).some(key=>key!=="settings" && source[key]!==data.source[key as keyof typeof data.source]))
     return reply({error:"Os dados do termo mudaram. Solicite outro link."},409);

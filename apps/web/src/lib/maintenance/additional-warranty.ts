@@ -1,6 +1,12 @@
 export const additionalWarrantyLimits = { days: 1825, months: 60 } as const;
 export type AdditionalWarrantyUnit = keyof typeof additionalWarrantyLimits;
 
+export function isValidAdditionalWarranty(amount: unknown, unit: unknown) {
+  return (amount === null && unit === null) ||
+    ((unit === "days" || unit === "months") && typeof amount === "number" &&
+      Number.isSafeInteger(amount) && amount >= 0 && amount <= additionalWarrantyLimits[unit]);
+}
+
 export function readAdditionalWarranty(form: FormData, options?: { keepUnchanged: boolean }) {
   if (!form.has("additional_warranty_amount")) return {};
   const amount = form.get("additional_warranty_amount");

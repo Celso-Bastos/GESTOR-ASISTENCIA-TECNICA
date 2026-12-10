@@ -13,6 +13,6 @@ export function AdditionalWarrantyFields({amount,unit}:{amount?:string;unit?:str
     </select>
    </label>
   </div>
-  <p id="additional-warranty-help" className="text-sm text-muted">Vazio significa que o prazo ainda não foi definido. Zero confirma ausência de garantia adicional e preserva a garantia legal. Limite de 60 meses ou 1.825 dias.</p>
+  <p id="additional-warranty-help" className="text-sm text-muted">Campo opcional. Deixar vazio permite emitir o termo digital. Zero confirma ausência de garantia adicional e preserva a garantia legal. Limite de 60 meses ou 1.825 dias.</p>
  </fieldset>;
 }
